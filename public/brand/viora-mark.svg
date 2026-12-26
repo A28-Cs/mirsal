@@ -1,0 +1,16 @@
+<svg width="200" height="200" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="VIORA">
+  <defs>
+    <linearGradient id="viora-light" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#CDA478"/>
+      <stop offset="100%" stop-color="#A87F50"/>
+    </linearGradient>
+    <linearGradient id="viora-dark" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#B98F62"/>
+      <stop offset="100%" stop-color="#8F6A41"/>
+    </linearGradient>
+  </defs>
+  <path d="M62 72 L79 63 L79 154 L62 160 Z" fill="url(#viora-light)"/>
+  <path d="M83 53 L99 40 L99 112 L92 124 L83 154 Z" fill="url(#viora-light)"/>
+  <path d="M101 40 L117 53 L117 154 L108 124 L101 112 Z" fill="url(#viora-dark)"/>
+  <path d="M121 63 L138 72 L138 160 L121 154 Z" fill="url(#viora-dark)"/>
+</svg>

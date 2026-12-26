@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/channel-manager/channex/sync-worker",
+      "schedule": "0 0 * * *"
+    }
+  ]
+}

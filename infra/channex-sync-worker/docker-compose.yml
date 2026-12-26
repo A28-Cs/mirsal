@@ -1,0 +1,8 @@
+services:
+  channex-sync-worker:
+    build: .
+    restart: unless-stopped
+    environment:
+      SYNC_TARGET_URL: "https://vioraops.vip/api/channel-manager/channex/sync-worker"
+      CRON_SECRET: "${CRON_SECRET:?}"
+      SYNC_INTERVAL_SECONDS: "10"

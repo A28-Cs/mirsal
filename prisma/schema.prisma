@@ -1,0 +1,2222 @@
+// VIORA — Prisma schema
+// PostgreSQL data model mirroring src/types/index.ts.
+// Works identically on the local sandbox Postgres and on Neon (same engine);
+// only DATABASE_URL changes between environments.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  // Runtime queries go through Neon's pooled (PgBouncer, transaction-mode)
+  // connection. Prisma CLI operations (migrate deploy, migrate dev, etc.) use
+  // `directUrl` instead — transaction-mode pooling gives every statement in a
+  // "session" a potentially different backend connection, which breaks
+  // Postgres advisory locks (`pg_advisory_lock`) that `migrate deploy` takes
+  // to prevent concurrent migrations. Without this, migrate deploy can hang
+  // for the full lock timeout and fail with P1002 even though the DB is
+  // healthy — seen in production 2026-08-09. DATABASE_URL_UNPOOLED is
+  // provided automatically by the Vercel Neon integration; set it locally too
+  // (can equal DATABASE_URL when the local DB has no pooler in front of it).
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+// ===================== ENUMS =====================
+
+enum UserRole {
+  admin
+  operator
+  cleaning_supervisor
+  cleaning_worker
+  maintenance_supervisor
+  maintenance_worker
+  owner
+}
+
+// Admin-team role — sub-division of the `admin` super-role (RBAC redesign
+// 2026-08-24, replaces the old 4-value AdminDepartment). Meaningful ONLY when
+// role = admin. NULL = the root admin / CEO, who keeps unrestricted access.
+// src/lib/admin-roles.ts is the single source of truth for what each role can
+// reach (a view/create/edit/delete decision per module, 8 roles × 22 modules).
+enum AdminRole {
+  product // مدير المنتج — read-only across the platform, no finance
+  tech // التقنية والتطوير — channels, automation, platform settings
+  design // التصميم — landing CMS plus supporting reads
+  marketing // التسويق — landing CMS full, acquisition funnel reads
+  sales // المبيعات والشراكات — operating companies, partner owners, requests
+  operations // التشغيل — bookings, tasks, calendar, locks, channel ops
+  support // خدمة العملاء — tickets + contact requests full, service reads
+  finance // المالية والقانونية — financial reports, accounts, partner owners, plans
+}
+
+enum PropertyType {
+  apartment
+  villa
+  studio
+  suite
+}
+
+enum UnitStatus {
+  available
+  occupied
+  reserved
+  cleaning
+  maintenance
+}
+
+enum ChannelPlatform {
+  airbnb
+  booking_com
+  agoda
+  expedia
+  vrbo
+  almosafer // Almosafer — real-time API integration (not iCal-only)
+  other
+}
+
+enum SyncStatus {
+  success
+  error
+  never
+}
+
+enum SyncDirection {
+  import
+  export
+  both
+}
+
+enum BookingSource {
+  airbnb
+  booking_com
+  agoda
+  expedia
+  almatar
+  almosafer // Almosafer — bookings received via the real-time API/webhook
+  vrbo // Vrbo — iCal channel
+  other // A generic iCal channel configured as ChannelPlatform.other
+  manual
+}
+
+// NOTE: every ChannelPlatform must map to its OWN BookingSource. The channel
+// cancellation diff scopes "which bookings belong to this feed" by `source`,
+// so two platforms sharing one source would each see the other's bookings as
+// missing from their feed and cancel them. `vrbo` and `other` used to collapse
+// onto `manual` for exactly that reason — see lib/channels/reconcile.ts.
+
+enum BookingStatus {
+  confirmed
+  checked_in
+  checked_out
+  cancelled
+}
+
+// NOTE: Task.type is a free-form String (not an enum) so admins can create
+// CUSTOM task categories at runtime without a schema migration. The three
+// built-ins ('cleaning' | 'maintenance' | 'general') plus any custom category
+// key (see model TaskCategory) are stored here.
+
+enum TaskStatus {
+  new
+  assigned
+  in_progress
+  completed
+  approved
+}
+
+enum TaskPriority {
+  urgent
+  high
+  medium
+  low
+}
+
+enum TaskAction {
+  created
+  assign
+  start
+  complete
+  approve
+  reject
+  note
+}
+
+enum MaintenanceFaultType {
+  electrical
+  plumbing
+  hvac
+  structural
+  appliance
+  other
+}
+
+enum TransactionType {
+  revenue
+  expense
+  commission
+  adjustment // manual correction to a balance (+/-), not tied to a booking
+  corrective_entry // reversal / reclassification of a prior erroneous entry
+  settlement // owner settlement payout recorded in the ledger
+  transfer // internal movement between business accounts (ledger side)
+}
+
+// ----- Administrative fee (المصاريف الإدارية) + two-party ledger -----
+
+/**
+ * Who the ADMIN HUB is transacting with. Every Transaction is a two-party
+ * entry: the admin hub (implicit) + one counterparty.
+ */
+enum PartyType {
+  owner
+  company // operating company / client
+  vendor // supplier
+  guest
+  staff
+  unassigned // legacy or genuinely unattributable (غير محدد)
+}
+
+/**
+ * Which way money moved RELATIVE TO THE ADMIN HUB.
+ */
+enum TxDirection {
+  inbound // money reached the admin from the counterparty
+  outbound // money left the admin to the counterparty
+}
+
+/**
+ * How the administrative fee relates to `amount`.
+ * on_top   : payer owes amount + adminFee   (fee is EXTRA)
+ * deducted : party receives amount − adminFee (fee is INSIDE amount)
+ */
+enum AdminFeeMode {
+  on_top
+  deducted
+}
+
+// ----- Smart locks -----
+
+enum LockProvider {
+  ttlock
+  yale
+  nuki
+  igloohome
+  mock // sandbox/dev simulator
+}
+
+enum LockStatus {
+  online
+  offline
+  low_battery
+}
+
+// Who an access code is issued to (drives validity window + permissions).
+enum AccessCodeType {
+  guest // a booking guest — valid for the stay window
+  cleaning // cleaning worker — valid on the scheduled day
+  maintenance // maintenance technician — valid on the scheduled day
+  master // owner/operator permanent code
+}
+
+enum AccessCodeStatus {
+  active
+  scheduled // created but its validity window hasn't started yet
+  expired
+  revoked
+}
+
+enum AccessEventType {
+  unlock
+  lock
+  failed // wrong code attempt
+  code_added
+  code_revoked
+}
+
+// ----- Notifications & messaging -----
+
+// The kind of in-app notification (drives icon/colour + grouping in the UI).
+enum NotificationType {
+  booking_new
+  booking_checkout
+  task_created
+  task_assigned
+  task_completed
+  maintenance_urgent
+  lock_low_battery
+  financial_report
+  message_sent // a guest message (email/SMS) was dispatched
+  company_registered // a company signed up for a subscription
+  company_paid // a company paid its subscription
+  subscription_renewed // a subscribe/renewal charge succeeded
+  subscription_payment_failed // legacy: a recurring card charge failed (save-card flow, retired)
+  subscription_payment_due // a paid period lapsed with no manual renewal payment
+  subscription_canceled // a subscription was canceled / lapsed
+  booking_cancelled // a channel booking was cancelled (removed from the feed)
+  channel_booking_new // a new booking arrived from an external channel/API
+  trial_started // a no-card free trial began (instant self-serve signup)
+  trial_expired // a no-card free trial ended without a plan being chosen
+  trial_extension_requested // a suspended trial company asked for 30 more days
+  trial_extension_approved // an admin approved a trial-extension request
+  contact_request_new // a prospect submitted the /request-contact lead form
+  company_partnership_requested // an operator asked a cleaning/maintenance company to partner up
+  company_partnership_approved // the executor company accepted a partnership request
+  company_partnership_rejected // the executor company declined a partnership request
+  company_partnership_ended // either side ended an active partnership
+  payment_failed // a guest payment attempt failed at the gateway
+  payment_after_cancel // a guest paid a link that was already cancelled locally
+  channel_request_submitted // an operator asked to connect a property to an OTA
+  channel_request_link_ready // the OAuth authorization link is ready for the operator
+  channel_request_connected // the OTA channel is live in Channex
+  channel_request_rejected // an admin declined the connection request
+  order_requested // a company placed a Store order request — notify admin
+  order_status_changed // admin confirmed/rejected/fulfilled/cancelled an order — notify the requester
+}
+
+// Outbound message channel.
+enum MessageChannel {
+  email
+  sms
+  whatsapp
+}
+
+// Delivery lifecycle of an outbound message.
+enum MessageStatus {
+  queued // accepted by us, not yet handed to the provider
+  sent // handed to the provider successfully
+  delivered // provider confirmed delivery (via status poll/webhook)
+  failed // provider rejected or delivery failed
+}
+
+// ----- Payments (Moyasar) -----
+
+// Lifecycle of a payment link / invoice. Mirrors Moyasar's invoice statuses so
+// a status refresh maps 1:1.
+enum PaymentStatus {
+  initiated // link created, awaiting payment
+  paid // settled successfully
+  failed // payment attempt failed
+  refunded
+  canceled
+  expired // link expired before payment
+  voided
+}
+
+// What the payment link is collecting against the booking total.
+enum PaymentType {
+  deposit // a partial up-front amount (e.g. عربون)
+  remaining // the balance still owed after prior payments
+  full // the full booking total
+  custom // an arbitrary amount entered by the operator
+  subscription // a SaaS plan subscription charge (tied to a Company, not a booking)
+}
+
+enum SupportStatus {
+  open // newly raised, awaiting first response
+  pending // someone replied; awaiting the other side
+  resolved // closed/solved
+}
+
+enum SupportPriority {
+  high
+  medium
+  low
+}
+
+enum SupportCategory {
+  technical
+  billing
+  account
+  other
+}
+
+// ===================== USERS =====================
+
+model User {
+  id         String           @id @default(cuid())
+  name       String
+  email      String           @unique
+  phone      String
+  role       UserRole
+  avatar     String?
+  companyId  String?
+  isActive   Boolean          @default(true)
+  // Admin-team role. Only meaningful when role = admin; NULL there means the
+  // root admin / CEO (unrestricted). Always NULL for every other role.
+  adminRole AdminRole?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  // The supervisor (cleaning_supervisor / maintenance_supervisor) this worker
+  // was registered under. Only meaningful for cleaning_worker/maintenance_worker
+  // — a worker belongs to exactly one supervisor, who is the only one who may
+  // assign/distribute tasks to them (see lib/task-permissions.ts canDistribute
+  // and api/tasks/[id] PATCH). NULL for every other role.
+  supervisorId String?
+  supervisor   User?   @relation("UserSupervisor", fields: [supervisorId], references: [id], onDelete: SetNull)
+  crew         User[]  @relation("UserSupervisor")
+
+  // The OPERATING company (Company.type 'operator') that created — and now
+  // manages — this account. Only meaningful for role `owner`: owner creation
+  // is operator-exclusive (POST /api/users rejects `role: 'owner'` from any
+  // other caller, admin included), and this records the creating company at
+  // insert time so the owner surfaces under that operator's الملاك الشركاء
+  // and users views immediately, before any property links them. Deliberately
+  // NOT `companyId` (that stays the owner's own billing shell — see
+  // lib/subscriptions/owner-billing.ts) and a plain column with no FK,
+  // matching how CompanyPartnership keys companies.
+  // NULL for every other role, and for legacy owners created before this
+  // existed (they keep linking through property ownership as before).
+  managedByCompanyId String?
+
+  // Payout bank account, self-declared from /settings («الحساب البنكي») so the
+  // details are already on file when a settlement or any other payout is made
+  // (e.g. the operator's «تسوية» flow reads the owner's account off the owner
+  // card). Deliberately NOT collected for cleaning_worker/maintenance_worker —
+  // crew have no financial dealings with the platform, and both the settings
+  // section and PUT /api/account/bank refuse those roles. All three are NULL
+  // until the user fills them in; VIORA never stores card numbers here.
+  bankName          String?
+  bankAccountHolder String?
+  bankIban          String?
+
+  // Relations (back-references)
+  ownedProperties              Property[]                 @relation("PropertyOwner")
+  operatedProperties           Property[]                 @relation("PropertyOperator")
+  assignedTasks                Task[]                     @relation("TaskAssignee")
+  createdTasks                 Task[]                     @relation("TaskCreator")
+  approvedTasks                Task[]                     @relation("TaskApprover")
+  auditEntries                 TaskAudit[]
+  otpCodes                     OtpCode[]
+  sessions                     Session[]
+  notifications                Notification[]
+  supportTickets               SupportTicket[]            @relation("SupportRequester")
+  supportReplies               SupportReply[]             @relation("SupportReplyAuthor")
+  pushTokens                   PushToken[]
+  trialExtensionRequests       TrialExtensionRequest[]    @relation("TrialExtensionRequester")
+  trialExtensionReviews        TrialExtensionRequest[]    @relation("TrialExtensionReviewer")
+  contactRequestsReviewed      ContactRequest[]           @relation("ContactRequestReviewer")
+  // Employee sales attribution: companies this admin/staff member closed, and
+  // leads currently assigned to them for follow-up.
+  soldCompanies                Company[]                  @relation("CompanySalesRep")
+  assignedLeads                ContactRequest[]           @relation("ContactRequestAssignee")
+  companyPartnershipsRequested CompanyPartnership[]       @relation("CompanyPartnershipRequester")
+  companyPartnershipsResponded CompanyPartnership[]       @relation("CompanyPartnershipResponder")
+  channelRequestsMade          ChannelConnectionRequest[] @relation("ChannelRequestRequester")
+  channelRequestsReviewed      ChannelConnectionRequest[] @relation("ChannelRequestReviewer")
+  ordersRequested               Order[]                    @relation("OrderRequester")
+  ordersResponded               Order[]                    @relation("OrderResponder")
+
+  @@index([role])
+  @@index([adminRole])
+  @@index([supervisorId])
+  // companyId: staff lookups (partnership routes, staff lists) filter on it
+  // constantly; managedByCompanyId: the operator "my owners" lookups.
+  @@index([companyId])
+  @@index([managedByCompanyId])
+  @@map("users")
+}
+
+// ===================== PROPERTIES & UNITS =====================
+
+model Property {
+  id         String       @id @default(cuid())
+  name       String
+  nameAr     String
+  address    String
+  city       String
+  type       PropertyType
+  totalUnits Int          @default(0)
+  // Property-level photo gallery. Stored as data-URLs (same convention as unit
+  // and task photos) so the app needs no external blob store.
+  images     String[]     @default([])
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  // Deleting the owner or operator user is an explicit "wipe this account and
+  // everything it manages" decision (see DELETE /api/users/[id] — guarded
+  // behind ?force=true once the admin has seen the counts), so it cascades
+  // the whole property tree (units, bookings, tasks, documents, smart locks,
+  // ...). Payment/Transaction/OwnerAccount rows are financial records and are
+  // NOT part of this cascade — they're optional/unconstrained FKs precisely
+  // so they survive and just lose their link (see those models).
+  ownerId    String
+  owner      User    @relation("PropertyOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  // Optional: a property can sit with no operating company at all (shown as
+  // «غير مسند» in the UI). PATCH /api/properties/[id] fills it back in — the
+  // operating company is assigned directly, alongside companyId.
+  operatorId String?
+  operator   User?   @relation("PropertyOperator", fields: [operatorId], references: [id], onDelete: Cascade)
+
+  // Data-isolation tenant key: the operating company that owns this property.
+  // null = legacy/global data visible only to platform admins.
+  companyId String?
+
+  // Who registered this property, per POST /api/properties: true when an
+  // `owner`-role caller self-registered it (they picked the operating
+  // company themselves); false when an operator/admin created it on the
+  // owner's behalf. This governs *control*, not just visibility — see
+  // assertCanManage() in api/properties/[id]/route.ts and api/units/[id]/
+  // route.ts: a self-registered property is owner+admin-exclusive (the
+  // assigned operator can still see it — companyId scoping — but not
+  // mutate it), while an operator-registered one stays fully shared between
+  // the owner and the operator, matching pre-existing behaviour.
+  ownerSelfRegistered Boolean @default(false)
+
+  // Channex multi-property: once connected via /api/channel-manager/channex/properties/[id]/connect
+  // this holds the Channex property_id so ARI sync and inbound webhooks can route correctly.
+  channexPropertyId String? @unique
+
+  units           Unit[]
+  bookings        Booking[]
+  tasks           Task[]
+  transactions    Transaction[]
+  documents       PropertyDocument[]
+  // Operator-submitted requests to connect this property to an OTA through
+  // Channex — see ChannelConnectionRequest at the bottom of this file.
+  channelRequests ChannelConnectionRequest[]
+  // Broadcast notifications about this property. Exists so `notificationWhere`
+  // can scope an OWNER by `property.ownerId` — owners cannot be scoped by
+  // companyId (see the Notification.propertyId comment).
+  notifications   Notification[]
+
+  @@index([ownerId])
+  @@index([operatorId])
+  @@index([companyId])
+  @@map("properties")
+}
+
+// Documents that belong to a PROPERTY (title deeds, floor plans, municipality
+// permits, insurance, inspection reports, ...). A property document is linked
+// directly to a propertyId so it lives on the property profile regardless of
+// who owns the property.
+model PropertyDocument {
+  id       String  @id @default(cuid())
+  title    String // user-given label, e.g. "صك الملكية"
+  notes    String? // optional free-text note
+  // Free-form category to group documents on the profile (deed | permit |
+  // insurance | inspection | floor_plan | other). Kept as a string (not an
+  // enum) so new categories never require a migration.
+  category String  @default("other")
+
+  // The file itself, stored as a base64 data URL (PDF or image), matching how
+  // contracts and task photos are persisted in this app.
+  fileData String @db.Text
+  fileName String // original file name shown to the user
+  fileSize Int    @default(0) // bytes, for display
+  fileType String @default("application/pdf") // mime, e.g. application/pdf | image/jpeg
+
+  // Direct link to the owning property (the whole point of this model).
+  propertyId String
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  // Cached tenant key for isolation (mirrors the property's companyId at upload
+  // time). null for legacy/admin-global rows.
+  companyId    String?
+  // Who uploaded it (audit / display) — no FK so a user delete never orphans.
+  uploadedBy   String?
+  uploaderName String? // cached display name at upload time
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([propertyId])
+  @@index([companyId])
+  @@map("property_documents")
+}
+
+// Unit-scoped documents (inventory lists, appliance manuals, inspection
+// reports, insurance, floor plans, ...) linked DIRECTLY to a unit — mirrors
+// PropertyDocument but at the unit granularity.
+model UnitDocument {
+  id       String  @id @default(cuid())
+  title    String
+  notes    String?
+  // deed | permit | insurance | inspection | floor_plan | manual | inventory | other
+  category String  @default("other")
+
+  fileData String @db.Text
+  fileName String
+  fileSize Int    @default(0)
+  fileType String @default("application/pdf")
+
+  unitId String
+  unit   Unit   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  // Cached tenant key for isolation (mirrors the parent property's companyId).
+  companyId    String?
+  uploadedBy   String?
+  uploaderName String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([unitId])
+  @@index([companyId])
+  @@map("unit_documents")
+}
+
+model Unit {
+  id                 String     @id @default(cuid())
+  unitNumber         String
+  floor              Int        @default(0)
+  bedrooms           Int        @default(0)
+  bathrooms          Int        @default(0)
+  status             UnitStatus @default(available)
+  smartLockId        String?
+  pricePerNight      Int        @default(0)
+  images             String[]   @default([])
+  // Free-text entry/access instructions shown to managers and guests
+  // (e.g. gate code location, parking, lockbox notes).
+  accessInstructions String?    @db.Text
+  // Per-unit default check-in / check-out times ("HH:mm", 24h). These act as
+  // defaults for new bookings; a booking may still override them.
+  defaultCheckIn     String     @default("15:00")
+  defaultCheckOut    String     @default("12:00")
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  propertyId String
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  channelLinks     ChannelLink[]
+  cmListings       ChannelManagerListing[]
+  bookings         Booking[]
+  tasks            Task[]
+  transactions     Transaction[]
+  smartLock        SmartLock?
+  documents        UnitDocument[]
+  channexMapping   ChannexRoomMapping?
+  channexSyncTasks ChannexSyncTask[]
+
+  @@index([propertyId])
+  @@index([status])
+  @@map("units")
+}
+
+// ===================== CHANNEL SYNC (iCal) =====================
+
+model ChannelLink {
+  id                String          @id @default(cuid())
+  platform          ChannelPlatform
+  icalUrl           String
+  enabled           Boolean         @default(true)
+  lastSyncedAt      DateTime?
+  lastSyncStatus    SyncStatus      @default(never)
+  lastSyncMessage   String?
+  lastImportedCount Int?
+  syncDirection     SyncDirection   @default(import)
+  lastPushedAt      DateTime?
+  lastPushStatus    SyncStatus      @default(never)
+  lastPushMessage   String?
+  lastExportedCount Int?
+
+  // ---- Price sync (production-ready rate distribution) ----
+  // When true, VIORA pushes the unit's nightly rate to this channel alongside
+  // availability (embedded in the iCal feed as X-VIORA-PRICE and, for API
+  // channels, via the aggregator pushRate call).
+  priceSyncEnabled Boolean   @default(false)
+  // Last nightly rate (SAR major units) pushed to this channel.
+  lastPushedRate   Int?
+  lastRateSyncedAt DateTime?
+
+  // ---- Real-time / API integration (Almosafer-style webhook) ----
+  // Per-link shared secret used to authenticate inbound webhook calls
+  // (HMAC / bearer). Null for pure iCal links.
+  webhookSecret     String?
+  // Opaque external account/listing id at the channel (for API channels).
+  externalListingId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  unitId String
+  unit   Unit   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId])
+  @@map("channel_links")
+}
+
+// ===================== CHANNEL MANAGER (listing distribution) =====================
+//
+// A ChannelLink (above) is iCal-only: it exchanges *availability dates*. The
+// Channel Manager goes further — it distributes the *listing itself* (content,
+// photos, price, policies) to OTAs (Booking.com / Expedia / Airbnb / Agoda...)
+// through a single intermediary aggregator (e.g. Channex / NextPax / Rentals
+// United) instead of integrating each OTA directly.
+//
+// A ChannelManagerListing row tracks the publish state of ONE unit on ONE
+// platform via that aggregator. The actual push happens through a pluggable
+// provider; until a real aggregator contract is wired, a mock provider drives
+// the lifecycle so the whole flow is testable end-to-end.
+
+enum ListingStatus {
+  draft // created locally, not yet sent to the aggregator
+  pending // pushed; awaiting the OTA to accept / go live
+  published // live on the OTA
+  paused // temporarily unpublished
+  error // last push failed
+}
+
+model ChannelManagerListing {
+  id              String          @id @default(cuid())
+  platform        ChannelPlatform
+  status          ListingStatus   @default(draft)
+  // The aggregator/OTA's own id for this listing once created (for updates).
+  externalId      String?
+  // The aggregator's hosted listing URL, when available.
+  externalUrl     String?
+  // Nightly rate (in SAR major units) last pushed to the channel.
+  rate            Int?
+  // Result of the last publish/update attempt.
+  lastPushedAt    DateTime?
+  lastPushStatus  SyncStatus      @default(never)
+  lastPushMessage String?
+  // Which aggregator handled it (mock / channex / nextpax...).
+  provider        String          @default("mock")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  unitId String
+  unit   Unit   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  // One listing row per (unit, platform).
+  @@unique([unitId, platform])
+  @@index([unitId])
+  @@index([status])
+  @@map("channel_manager_listings")
+}
+
+// ===================== CHANNEX ARI SYNC (real availability/rate push) =====================
+//
+// Channex is platform-agnostic at the API level: VIORA creates ONE room type +
+// rate plan per unit under the single configured Channex property, and Channex
+// itself distributes to whichever OTAs are mapped in the Channex dashboard.
+// This is a separate concern from ChannelManagerListing above (which models
+// per-OTA-platform publish state for the manual "Publish" flow) — ARI sync
+// pushes live availability/rate data automatically as bookings and prices
+// change, independent of which OTAs are switched on for a listing.
+
+// One row per unit: the Channex-side ids created for it, so later syncs update
+// the same room type / rate plan instead of creating duplicates.
+model ChannexRoomMapping {
+  id                String   @id @default(cuid())
+  channexPropertyId String
+  channexRoomTypeId String
+  channexRatePlanId String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  unitId String @unique
+  unit   Unit   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  // Reverse lookup: an inbound booking_revision carries Channex's room_type_id
+  // and we need to resolve it back to a VIORA unit.
+  @@index([channexRoomTypeId])
+  @@map("channex_room_mappings")
+}
+
+enum ChannexSyncKind {
+  availability
+  rate
+}
+
+enum ChannexSyncStatus {
+  pending
+  processing
+  done
+  failed
+}
+
+// Outbox/queue entry: "this unit's availability (or rate) changed and needs to
+// be re-pushed to Channex." Carries no payload — the worker recomputes the
+// CURRENT live state from Booking/Unit rows at drain time, so there's nothing
+// to go stale between enqueue and drain. Multiple real-world changes to the
+// same unit collapse onto one pending row (see channex-sync.ts enqueue*).
+model ChannexSyncTask {
+  id            String            @id @default(cuid())
+  kind          ChannexSyncKind
+  status        ChannexSyncStatus @default(pending)
+  attempts      Int               @default(0)
+  nextAttemptAt DateTime          @default(now())
+  // Affected date window (YYYY-MM-DD, inclusive). Null = the full 500-day
+  // horizon (price changes, recovery). Booking events set their own stay
+  // dates here so the drain pushes ONLY the changed range — Channex requires
+  // delta updates, not a full calendar resend per booking.
+  dateFrom      String?
+  dateTo        String?
+  // Channex's own task id from the last successful push (for audit/lookup).
+  channexTaskId String?
+  error         String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  unitId String
+  unit   Unit   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([unitId])
+  @@map("channex_sync_tasks")
+}
+
+// ===================== BOOKINGS =====================
+
+model Booking {
+  id            String        @id @default(cuid())
+  guestName     String
+  guestPhone    String
+  guestEmail    String?
+  source        BookingSource
+  status        BookingStatus @default(confirmed)
+  checkIn       DateTime
+  checkOut      DateTime
+  totalAmount   Int           @default(0)
+  commission    Int           @default(0)
+  nightsCount   Int           @default(0)
+  guestsCount   Int           @default(1)
+  notes         String?
+  smartLockCode String?
+
+  // External-channel identity: the UID emitted by the source channel's iCal
+  // feed or API. Used to reconcile imports idempotently and to detect
+  // cancellations (a booking whose UID vanished from the feed). Null for
+  // manually-created VIORA bookings.
+  externalUid  String?
+  // ISO-ish reason recorded when a channel booking is cancelled by the engine.
+  cancelReason String?
+  cancelledAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Required + previously un-annotated, which defaults to RESTRICT — meaning
+  // deleting a property/unit with any booking always 500'd (same bug class
+  // as the user-delete guard above). Cascade so a property/unit delete (incl.
+  // via the owner/operator user-delete cascade) actually reaches its bookings.
+  unitId     String
+  unit       Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  propertyId String
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  ownerId    String
+  operatorId String
+
+  tasks        Task[]
+  transactions Transaction[]
+  accessCodes  AccessCode[]
+  messages     Message[]
+  payments     Payment[]
+
+  @@unique([unitId, externalUid], name: "unit_external_uid")
+  @@index([unitId])
+  @@index([propertyId])
+  @@index([status])
+  @@map("bookings")
+}
+
+// ===================== TASKS =====================
+
+model Task {
+  id          String       @id @default(cuid())
+  // Free-form category key: 'cleaning' | 'maintenance' | 'general' | custom.
+  type        String
+  status      TaskStatus   @default(new)
+  priority    TaskPriority @default(medium)
+  title       String
+  description String?
+
+  // Three-stage photo proof model:
+  photoReport String[] @default([]) // problem photo by the reporter
+  photoBefore String[] @default([]) // arrival photo by the worker
+  photoAfter  String[] @default([]) // completion photo by the worker
+
+  // Data-isolation tenant keys:
+  //   companyId          = the operating company that owns the task (= the
+  //                        property's company); used to scope the operator view.
+  //   assigneeCompanyId  = the cleaning/maintenance company executing the task;
+  //                        used to scope what those companies see.
+  companyId         String?
+  assigneeCompanyId String?
+  assignedCompany   String? // legacy free-text company label (kept for display)
+  scheduledDate     DateTime
+  // Flexible scheduling: optional precise time window (Date+Time) and a
+  // recurring configuration stored as JSON: { frequency, interval?, until? }.
+  startTime         DateTime?
+  endTime           DateTime?
+  recurrence        Json?
+  completedAt       DateTime?
+  approvedAt        DateTime?
+  notes             String?
+
+  // Maintenance completion report
+  faultType       MaintenanceFaultType?
+  technicianNotes String?
+  spareParts      String[]              @default([])
+  cost            Int?
+
+  // Quality checklist defined by the operating company; the worker ticks each
+  // item off. Stored as JSON: [{ id, label, done, doneAt?, doneBy? }].
+  checklist Json @default("[]")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  // unit/property: required + previously un-annotated (defaults to RESTRICT)
+  // — see the matching comment on Booking above. Cascade so property/unit
+  // deletion actually reaches its tasks too.
+  unitId     String
+  unit       Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  propertyId String
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  bookingId  String?
+  booking    Booking? @relation(fields: [bookingId], references: [id])
+
+  // Self-reference: a maintenance task can be spawned FROM another task
+  // (e.g. a cleaner reports a fault during a cleaning job). relatedTaskId
+  // points at the originating operational task; relatedTasks is the reverse
+  // side (tasks spawned from this one).
+  relatedTaskId String?
+  relatedTask   Task?   @relation("TaskLink", fields: [relatedTaskId], references: [id], onDelete: SetNull)
+  relatedTasks  Task[]  @relation("TaskLink")
+
+  assignedTo String?
+  assignee   User?   @relation("TaskAssignee", fields: [assignedTo], references: [id])
+  createdBy  String
+  // Cascades on delete of the creator — see the Property.owner comment above
+  // for why (deleting a user is a deliberate full wipe of what they authored).
+  creator    User    @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  approvedBy String?
+  approver   User?   @relation("TaskApprover", fields: [approvedBy], references: [id])
+
+  auditLog TaskAudit[]
+
+  @@index([unitId])
+  @@index([propertyId])
+  @@index([status])
+  @@index([type])
+  @@index([assignedTo])
+  @@index([companyId])
+  @@index([assigneeCompanyId])
+  @@index([relatedTaskId])
+  @@map("tasks")
+}
+
+// Admin-defined CUSTOM task categories. The built-in categories
+// (cleaning/maintenance/general) are provided by the app and are NOT stored
+// here; this table only holds categories an admin creates at runtime. The
+// `key` is what gets written to Task.type.
+model TaskCategory {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  labelAr   String
+  color     String   @default("slate")
+  createdAt DateTime @default(now())
+
+  @@map("task_categories")
+}
+
+// Marketplace item in the store («المتجر»). Admin-managed catalogue
+// (2026-08-24: the supplier role was removed platform-wide — every listing
+// is a platform-wide catalogue entry now, added/edited/deleted by an admin).
+// Prices are stored in whole SAR (no minor units), matching Transaction.amount.
+model Product {
+  id          String   @id @default(cuid())
+  nameAr      String
+  category    String   @default("amenities")
+  price       Int      @default(0)
+  unit        String   @default("قطعة")
+  description String   @default("")
+  // Single-emoji product logo/thumbnail — the lister picks it from a curated
+  // palette; falls back to a category icon when unset.
+  emoji       String?
+  // Uploaded photo, stored as a compressed data-URL (PhotoUpload — same
+  // pattern as Unit.images / UnitDocument.fileData). Takes priority over
+  // emoji when both are set.
+  image       String?
+  createdAt   DateTime @default(now())
+
+  orderItems OrderItem[]
+
+  @@map("products")
+}
+
+// An order request placed against the Store (المتجر) catalog. There is no
+// payment involved — this just records what a cleaning company (or operator)
+// asked for, so an admin can confirm/reject/fulfill it and the requester can
+// track its status. Mirrors the CompanyPartnership request/respond shape.
+enum OrderStatus {
+  pending
+  confirmed
+  rejected
+  fulfilled
+  cancelled
+}
+
+model Order {
+  id     String      @id @default(cuid())
+  status OrderStatus @default(pending)
+
+  // The buyer's operating/cleaning company — plain column, no FK, matching
+  // how CompanyPartnership keys companies (see its own schema comment).
+  companyId String
+
+  requestedById String
+  requestedBy   User      @relation("OrderRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  respondedById String?
+  respondedBy   User?     @relation("OrderResponder", fields: [respondedById], references: [id])
+  respondedAt   DateTime?
+  note          String?
+
+  // Whole SAR, sum of item subtotals — matches Product.price convention.
+  totalAmount Int @default(0)
+
+  items OrderItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId, status])
+  @@map("orders")
+}
+
+model OrderItem {
+  id      String @id @default(cuid())
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  // Snapshot at order time — a product's price/name can change (or the
+  // product can be deleted) after the order was placed; the order must keep
+  // showing what was actually asked for.
+  nameAr   String
+  price    Int
+  unit     String
+  quantity Int    @default(1)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+// Immutable, append-only audit trail for a task lifecycle action.
+model TaskAudit {
+  id         String      @id @default(cuid())
+  action     TaskAction
+  fromStatus TaskStatus?
+  toStatus   TaskStatus
+  actorName  String // cached display name at time of action
+  actorRole  UserRole // cached role at time of action
+  note       String?
+  at         DateTime    @default(now())
+
+  taskId  String
+  task    Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  // Required + previously un-annotated (-> RESTRICT) — the same bug class as
+  // Property.owner above, and the one that actually slipped through that
+  // sweep (a whitespace-aligned line broke the original grep). Cascades on
+  // delete of the actor, same as everything else authored by a user.
+  actorId String
+  actor   User   @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@map("task_audits")
+}
+
+// ===================== FINANCIAL =====================
+
+model Transaction {
+  id          String          @id @default(cuid())
+  type        TransactionType
+  amount      Int
+  description String
+  category    String
+  date        DateTime
+  createdAt   DateTime        @default(now())
+  // Free-text audit note (used by adjustments / corrective entries).
+  notes       String?
+  // Tenant scope for entries not tied to a property (adjustments/transfers).
+  companyId   String?
+
+  // ownerId / propertyId are OPTIONAL so corrective/adjustment/transfer
+  // entries can be recorded WITHOUT being tied to a booking or property.
+  // Revenue/expense/commission entries continue to set them.
+  ownerId    String?
+  propertyId String?
+  property   Property? @relation(fields: [propertyId], references: [id])
+  unitId     String?
+  unit       Unit?     @relation(fields: [unitId], references: [id])
+  bookingId  String?
+  booking    Booking?  @relation(fields: [bookingId], references: [id])
+
+  // For a corrective_entry: the transaction it reverses/corrects (audit link).
+  reversesId  String?
+  reverses    Transaction?  @relation("TxCorrections", fields: [reversesId], references: [id])
+  correctedBy Transaction[] @relation("TxCorrections")
+
+  // Links a revenue Transaction back to the Payment that produced it —
+  // the settlement/webhook path (settlePaidPayment) and the manual-cash
+  // path (POST /api/transactions) both set this. Unique so the DB itself
+  // rejects a duplicate insert for the same payment under concurrent
+  // webhook retries (see settlePaidPayment).
+  sourcePaymentId String?  @unique
+  sourcePayment   Payment? @relation(fields: [sourcePaymentId], references: [id], onDelete: SetNull)
+
+  // --- Administrative fee (المصاريف الإدارية) ---
+  // Whole SAR, SIGNED: positive on a charging row, NEGATIVE on the
+  // corrective_entry that reverses it, so SUM(adminFee) self-nets.
+  adminFee     Int           @default(0)
+  // Snapshot of the rate (percent, e.g. 4) applied when this row was written.
+  // NULL on legacy rows and on fee-exempt types (commission/transfer/corrective_entry).
+  adminFeeRate Float?
+  adminFeeMode AdminFeeMode?
+
+  // --- Two-party model (admin hub <-> counterparty) ---
+  // NULL on legacy rows; resolved at read time by resolveLegacyParty().
+  counterpartyType PartyType?
+  counterpartyId   String?
+  counterpartyName String? // cached display label at write time
+  direction        TxDirection?
+
+  @@index([propertyId])
+  @@index([ownerId])
+  @@index([companyId])
+  @@index([type])
+  @@index([reversesId])
+  @@index([counterpartyType, counterpartyId])
+  @@index([direction])
+  @@map("transactions")
+}
+
+// A tracked movement of money: either INTERNAL (between two business accounts)
+// or an owner SETTLEMENT payout. Kept as a first-class model — separate from
+// Transaction — so double-entry-style movements and payout state (pending →
+// completed → failed) are auditable independently of the P&L ledger.
+enum TransferType {
+  internal // between two internal business accounts (e.g. operating -> escrow)
+  owner_settlement // payout of net dues to a property owner
+}
+
+enum TransferStatus {
+  pending // recorded, not yet executed / cleared
+  completed // funds moved / cleared
+  failed // execution failed
+  canceled // voided before execution
+}
+
+model Transfer {
+  id       String         @id @default(cuid())
+  type     TransferType
+  status   TransferStatus @default(pending)
+  // Whole SAR, always POSITIVE; direction is implied by from/to accounts.
+  // NOTE: for an owner_settlement this is the NET actually wired (gross −
+  // adminFee) — see `grossAmount` for the pre-fee figure.
+  amount   Int
+  currency String         @default("SAR")
+
+  // Pre-fee gross the party was entitled to (owner_settlement only). NULL on
+  // internal transfers and on legacy rows, where it equals `amount` (fee 0).
+  grossAmount Int?
+  adminFee    Int  @default(0)
+
+  // Free-text account identifiers (chart-of-accounts codes or labels). For an
+  // owner_settlement, `toAccount` is conventionally the owner payout account.
+  fromAccount String
+  toAccount   String
+
+  // Owner settlement linkage (nullable for internal transfers).
+  ownerId String?
+
+  // Tenant isolation.
+  companyId String?
+
+  reference   String? // external bank/transfer reference
+  description String
+  notes       String?
+
+  // Ledger linkage: the Transaction rows this transfer produced (audit).
+  ledgerTxIds String[] @default([])
+
+  createdBy  String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  executedAt DateTime?
+
+  @@index([type])
+  @@index([status])
+  @@index([ownerId])
+  @@index([companyId])
+  @@map("transfers")
+}
+
+// ===================== AUTH (passwordless email OTP) =====================
+
+// A short-lived one-time code emailed to the user to log in.
+model OtpCode {
+  id        String   @id @default(cuid())
+  email     String
+  codeHash  String // we store a hash of the code, never the raw code
+  expiresAt DateTime
+  consumed  Boolean  @default(false)
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id])
+
+  @@index([email])
+  @@map("otp_codes")
+}
+
+// A logged-in session. The signed token stored in the cookie references this.
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+// ===================== SMART LOCKS =====================
+
+// A physical smart lock installed on a unit. `provider`/`externalId` identify
+// the device with the lock vendor (TTLock/Yale/...). In dev the `mock`
+// provider simulates everything locally; switching to a real provider in
+// production is a provider-config change, not a code change.
+model SmartLock {
+  id         String       @id @default(cuid())
+  name       String // human label e.g. "قفل الوحدة 101"
+  provider   LockProvider @default(mock)
+  externalId String? // device id at the vendor (null for mock)
+  status     LockStatus   @default(online)
+  battery    Int          @default(100) // percentage 0-100
+  lastSeenAt DateTime?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  // One lock per unit (1:1).
+  unitId String @unique
+  unit   Unit   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  accessCodes AccessCode[]
+  logs        AccessLog[]
+
+  @@map("smart_locks")
+}
+
+// A time-bounded access code (PIN) provisioned on a lock. Guest codes are tied
+// to a booking and valid for the stay; worker codes are valid on the task day.
+model AccessCode {
+  id             String           @id @default(cuid())
+  code           String // the PIN (stored plain for the mock provider / display)
+  label          String // who/what it's for, e.g. "ضيف: عمر بن خالد"
+  type           AccessCodeType   @default(guest)
+  status         AccessCodeStatus @default(active)
+  validFrom      DateTime
+  validTo        DateTime
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  revokedAt      DateTime?
+  // Vendor's own handle for this code (e.g. TTLock keyboardPwdId), needed to
+  // revoke it remotely. Null for mock/simulated codes.
+  externalCodeId String?
+
+  lockId    String
+  lock      SmartLock @relation(fields: [lockId], references: [id], onDelete: Cascade)
+  bookingId String?
+  booking   Booking?  @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  // Optional user the code was issued to (worker / owner).
+  issuedTo  String?
+
+  @@index([lockId])
+  @@index([bookingId])
+  @@index([status])
+  @@map("access_codes")
+}
+
+// An immutable access/event record for a lock (unlock, failed attempt, etc.).
+model AccessLog {
+  id        String          @id @default(cuid())
+  event     AccessEventType
+  // Cached label of the actor (guest/worker name or code label).
+  actorName String?
+  // The code involved, if any (kept even if the code row is later deleted).
+  codeUsed  String?
+  note      String?
+  at        DateTime        @default(now())
+
+  lockId String
+  lock   SmartLock @relation(fields: [lockId], references: [id], onDelete: Cascade)
+
+  @@index([lockId])
+  @@index([at])
+  @@map("access_logs")
+}
+
+// ===================== NOTIFICATIONS & MESSAGING =====================
+
+// An in-app notification shown in the header bell. Generated automatically on
+// system events (new booking, task assigned, urgent maintenance, low lock
+// battery, ...). Bilingual title/message so the UI can render Arabic directly.
+model Notification {
+  id        String           @id @default(cuid())
+  type      NotificationType
+  title     String
+  titleAr   String
+  message   String
+  messageAr String
+  isRead    Boolean          @default(false)
+  actionUrl String?
+  createdAt DateTime         @default(now())
+
+  // Recipient. Set => personally addressed; null => a broadcast, whose reach is
+  // decided by `audience` below (NOT by userId being null).
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Who this notification is for. This is the ONLY thing that decides reach —
+  // deliberately explicit rather than inferred, because inferring "null userId
+  // = show everyone" is exactly what leaked one tenant's operational alerts
+  // (guest name, unit, dates) into every other tenant's notification bell.
+  //   'user'     -> only `userId`. Personal.
+  //   'company'  -> one operating company's staff: `companyId`, plus the owner
+  //                 of `propertyId` when set. Never crosses a tenant boundary.
+  //   'platform' -> platform admins only (company signups, subscriptions,
+  //                 trial requests, sales leads) — never a tenant's business.
+  // Defaults to the most restrictive broadcast ('platform') so a row written by
+  // older code, or a future call site that forgets, fails CLOSED.
+  audience String @default("platform")
+
+  // The operating company this event belongs to. Set only for audience
+  // 'company'. Note this is NOT derivable from `userId` and cannot be
+  // backfilled onto historical rows — a notification's body is free text with
+  // no link back to a property.
+  companyId String?
+
+  // The property this event concerns, when it concerns one. Carried separately
+  // from companyId because an OWNER is scoped by `Property.ownerId`, not by
+  // companyId (an owner's companyId is their own billing shell — see
+  // `propertyWhere` in src/lib/auth/scope.ts). Without this an owner would see
+  // nothing at all after scoping. Also covers owner-registered properties that
+  // have no operating company, where `Property.companyId` is itself null.
+  propertyId String?
+  property   Property? @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+  // Serves the operator broadcast lookup: audience='company' AND companyId=?
+  @@index([audience, companyId])
+  // Serves the owner broadcast lookup, which joins out via propertyId.
+  @@index([audience, propertyId])
+  @@map("notifications")
+}
+
+// A registered device (FCM registration token) a user can receive real push
+// notifications on. One user may hold several — one per device/app install —
+// so this is a one-to-many, not a single column on User. `sendPushToUser()`
+// (src/lib/push/send.ts) fans a send out to every row here for that user and
+// prunes any FCM reports as no-longer-registered.
+model PushToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  platform  String   @default("android") // android | ios | web
+  createdAt DateTime @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_tokens")
+}
+
+// An outbound message (email or SMS) dispatched through the MessageProvider
+// abstraction. Persisted for auditing + delivery-status tracking. The mock
+// provider in dev records these without contacting any external service.
+model Message {
+  id         String         @id @default(cuid())
+  channel    MessageChannel
+  status     MessageStatus  @default(queued)
+  to         String // recipient email or phone number
+  subject    String? // email subject (null for SMS)
+  body       String
+  // Provider's own message id (e.g. OurSMS msgId), for status polling.
+  providerId String?
+  provider   String         @default("mock") // which provider handled it
+  error      String? // failure reason if status=failed
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  // Optional linkage to the booking that triggered the message.
+  bookingId String?
+  booking   Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@index([channel])
+  @@index([status])
+  @@index([bookingId])
+  @@index([createdAt])
+  @@map("messages")
+}
+
+// A payment link / hosted invoice generated through the PaymentProvider
+// abstraction (Moyasar in production, a mock simulator in dev). The owner /
+// operator creates one for a booking and sends the `url` to the guest. The
+// mock provider returns a sandbox URL and never contacts any external service.
+model Payment {
+  id          String        @id @default(cuid())
+  // Amount in the smallest currency unit (halalas for SAR), matching Moyasar.
+  amount      Int
+  currency    String        @default("SAR")
+  description String
+  status      PaymentStatus @default(initiated)
+  type        PaymentType   @default(full)
+  // The hosted checkout URL the guest opens to pay.
+  url         String?
+  // Provider's own id (Moyasar invoice id) for status polling / webhook match.
+  providerId  String?
+  provider    String        @default("mock")
+  // Payment method as reported by the provider once paid (mada/visa/...).
+  method      String?
+  paidAt      DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  // Who created the link (owner/operator) — cached name for display/audit.
+  createdBy   String?
+  createdName String?
+
+  bookingId String?
+  booking   Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  // Subscription payments link to a Company instead of a booking.
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  // Set on every subscribe/renewal charge for a Subscription (see model
+  // Subscription) — both the first payment and every later manual renewal. A
+  // legacy plan-first subscription payment (pre-trial flow) has no
+  // subscriptionId, so the two flows never collide.
+  subscriptionId String?
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  // Back-relation: the revenue Transaction this Payment produced (settlement
+  // or manual-cash path). At most one — enforced by Transaction.sourcePaymentId
+  // being @unique.
+  sourceTransaction Transaction?
+
+  @@index([status])
+  @@index([bookingId])
+  @@index([companyId])
+  @@index([subscriptionId])
+  @@index([providerId])
+  @@index([createdAt])
+  @@map("payments")
+}
+
+// ===================== AUTOMATION =====================
+//
+// Rule engine: "when EVENT happens, run ACTIONS (if conditions match)".
+// System rules (isSystem=true) ship pre-built and can be toggled on/off but
+// not deleted. Users can also create their own rules. Actions are stored as a
+// JSON array so new action types can be added without a migration.
+
+// What kind of event fires a rule.
+enum AutomationTrigger {
+  booking_created // a new booking was added
+  booking_checked_in // booking status -> checked_in
+  booking_checked_out // booking status -> checked_out
+  booking_cancelled // booking status -> cancelled
+  booking_dates_changed // checkIn/checkOut (or unit transfer) edited on an existing booking
+  payment_completed // a payment for a booking was settled (paid)
+  task_completed // a task was marked completed
+  before_checkin // scheduled: N hours before a booking's check-in (cron)
+  before_checkout // scheduled: N hours before a booking's check-out (cron)
+}
+
+model AutomationRule {
+  id          String            @id @default(cuid())
+  name        String
+  description String?
+  trigger     AutomationTrigger
+  enabled     Boolean           @default(true)
+  // Pre-built system rule (toggle-only, cannot be deleted).
+  isSystem    Boolean           @default(false)
+  // For scheduled triggers: how many hours before the event to fire.
+  offsetHours Int?
+  // Ordered list of actions: [{ type, params }]. Stored as JSON for flexibility.
+  actions     Json              @default("[]")
+  // Optional conditions, e.g. { source: "airbnb" }. Empty = always match.
+  conditions  Json              @default("{}")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  logs AutomationLog[]
+
+  @@index([trigger])
+  @@index([enabled])
+  @@map("automation_rules")
+}
+
+// Append-only execution log: every time a rule fires we record the outcome,
+// giving the operator an audit trail of what the system did automatically.
+model AutomationLog {
+  id        String            @id @default(cuid())
+  ruleId    String
+  rule      AutomationRule    @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  ruleName  String // cached for display even if the rule is later renamed/deleted
+  trigger   AutomationTrigger
+  // Whether all actions succeeded.
+  success   Boolean           @default(true)
+  // Human-readable summary of what ran, e.g. "أُنشئت مهمة نظافة + رسالة".
+  summary   String
+  // Optional linkage to the booking that triggered the run.
+  bookingId String?
+  // Per-action detail as JSON: [{ type, ok, detail }].
+  detail    Json              @default("[]")
+  createdAt DateTime          @default(now())
+
+  @@index([ruleId])
+  @@index([trigger])
+  @@index([bookingId])
+  @@index([createdAt])
+  @@map("automation_logs")
+}
+
+// ===================== PLANS (SaaS subscription packages) =====================
+//
+// Subscription packages shown on the public landing page and managed by the
+// platform admin. A Company subscribes to one Plan. Prices are stored in the
+// smallest currency unit (halalas) to match the Payment model. Limits use -1
+// to mean "unlimited".
+
+// Which kind of company a plan targets (controls landing-page grouping &
+// onboarding flow). A plan may suit operators, cleaning, or maintenance firms.
+enum PlanAudience {
+  operator // property management / تشغيل
+  cleaning // شركات النظافة
+  maintenance // شركات الصيانة
+  // Individual property owners. Legacy only (2026-08-24): owners are never
+  // billed any more (see lib/api-permissions.ts COMPANY_MANAGERS) — no new
+  // plan is ever authored with this audience, but the value is kept because
+  // the pre-existing 'owner-single' Plan row (hidden, not deleted) still
+  // references it.
+  owner
+  all // suitable for any company type
+}
+
+enum BillingPeriod {
+  monthly
+  yearly
+}
+
+model Plan {
+  id          String        @id @default(cuid())
+  name        String // Arabic display name, e.g. "احترافي"
+  slug        String        @unique // stable key, e.g. "pro"
+  description String?
+  // Price in halalas (e.g. 49900 = 499.00 SAR). 0 = free.
+  priceMinor  Int           @default(0)
+  currency    String        @default("SAR")
+  period      BillingPeriod @default(monthly)
+  audience    PlanAudience  @default(all)
+
+  // Feature bullet points (Arabic) shown on the pricing card.
+  features String[] @default([])
+
+  // Capacity limits (-1 = unlimited).
+  maxUnits Int @default(-1)
+  maxUsers Int @default(-1)
+
+  // Display / availability flags.
+  highlighted   Boolean @default(false) // "الأكثر شيوعاً" emphasis
+  isCustomPrice Boolean @default(false) // true => show "حسب الطلب" instead of priceMinor
+  visible       Boolean @default(true) // show on the public landing page
+  sortOrder     Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  companies     Company[]
+  subscriptions Subscription[]
+
+  @@index([visible])
+  @@index([audience])
+  @@map("plans")
+}
+
+// ===================== COMPANIES (tenants) =====================
+//
+// A tenant on the platform: an operating, cleaning, or maintenance company.
+// Subscription lifecycle: pending (signed up) -> awaiting_payment / approved
+// -> active. The admin can approve without payment. Data isolation across the
+// app is keyed off companyId (added incrementally in a later phase).
+
+enum CompanyType {
+  operator
+  cleaning
+  maintenance
+  // Individual property-owner billing shell. LEGACY ONLY (2026-08-24): no
+  // new Company of this type is ever created any more — an owner `User` is
+  // never billed and permanently has companyId = null (see
+  // lib/api-permissions.ts COMPANY_MANAGERS and lib/auth/assignable-roles.ts).
+  // The value is kept because the handful of pre-existing shell rows are
+  // severed and deactivated, not deleted (see the migration that made this
+  // change), so historic Payment/Subscription links survive.
+  owner
+}
+
+enum CompanyStatus {
+  pending // signed up, awaiting admin review
+  awaiting_payment // approved, waiting for the subscription payment
+  active // paid or admin-activated; system is open
+  suspended // temporarily disabled
+  rejected // application declined
+}
+
+// Why a `suspended` Company is suspended — informational (drives the admin
+// badge + which dashboard screen a suspended user sees), not itself part of
+// any access-control decision.
+enum SuspensionReason {
+  trial_expired // the no-card free trial ran out with no plan chosen
+  payment_failed // legacy: recurring card charge failed MAX_ATTEMPTS times (save-card flow, retired)
+  payment_due // a paid period ended without a manual renewal payment (current flow)
+  canceled // a cancel-at-period-end subscription reached its period end
+  admin_action // an admin manually suspended the company
+}
+
+model Company {
+  id     String        @id @default(cuid())
+  name   String
+  type   CompanyType   @default(operator)
+  status CompanyStatus @default(pending)
+
+  // Primary contact (becomes the company's manager account on activation).
+  contactName  String
+  contactEmail String  @unique
+  contactPhone String
+  // Optional Saudi commercial registration / VAT for the contract record.
+  crNumber     String?
+  vatNumber    String?
+
+  planId String?
+  plan   Plan?   @relation(fields: [planId], references: [id])
+
+  // Subscription payment attempts for this company.
+  payments Payment[]
+
+  // Onboarding bookkeeping.
+  approvedAt  DateTime?
+  activatedAt DateTime?
+  // Payment id (Moyasar) collected for the subscription, if paid.
+  paymentId   String?
+  // Internal admin note about the contract/decision.
+  adminNote   String?
+
+  // Admin override of the plan's maxUnits for this one account (e.g. "let
+  // this customer add a few extra units without changing their plan").
+  // null = use plan.maxUnits as-is. -1 = unlimited.
+  unitLimitOverride Int?
+
+  // Set only for type `owner` billing shells: the individual owner User this
+  // (legacy, no-longer-created) company exists to bill on behalf of.
+  ownerUserId String?
+
+  // Per-tenant override of the platform administrative fee rate (percent).
+  // NULL = inherit the platform default (app_settings key 'admin_fee_rate',
+  // itself defaulting to DEFAULT_ADMIN_FEE_RATE = 4). See
+  // src/lib/finance/admin-fee.ts.
+  adminFeeRate Float?
+
+  // Self-serve recurring subscription (trial + saved card), when one exists.
+  subscription Subscription?
+
+  // No-card free trial (self-serve signup with no plan chosen): the
+  // deadline the cron checks. Null once a paid plan is picked (a
+  // card-verified Subscription.trialEndsAt takes over from then on), or once
+  // an admin manually approves/reactivates the company (see activateCompany).
+  trialEndsAt      DateTime?
+  // Set whenever `status` becomes `suspended`; cleared on reactivation.
+  // Informational only — see the enum's own doc comment.
+  suspensionReason SuspensionReason?
+
+  trialExtensionRequests TrialExtensionRequest[]
+
+  // Cities (and, per city, neighborhoods) a cleaning/maintenance company
+  // serves — self-managed by its own supervisor at /service-areas. Empty
+  // `neighborhoods` on a row means the whole city is covered. Meaningless
+  // for other CompanyTypes (operator/owner never populate this).
+  serviceAreas CompanyServiceArea[]
+
+  // Employee sales attribution: which staff member (admin) is credited with
+  // closing this account, and when. Set automatically the first time the
+  // company is activated (see lib/onboarding/activate.ts) unless already
+  // assigned by hand from the clients/onboarding UI — never overwritten once
+  // set, so a manual reassignment always wins.
+  soldById String?
+  soldBy   User?     @relation("CompanySalesRep", fields: [soldById], references: [id])
+  soldAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([type])
+  @@index([ownerUserId])
+  @@index([soldById])
+  @@map("companies")
+}
+
+// One row per (company, city) a cleaning/maintenance company has declared it
+// serves. `neighborhoods` empty = the whole city; non-empty = only those
+// neighborhoods. Managed entirely by the company's own supervisor via
+// GET/PUT /api/companies/service-areas (scoped to their own companyId), and
+// read by the operator-facing directory (/api/companies/directory) to
+// filter/display which companies cover a given city/neighborhood.
+model CompanyServiceArea {
+  id            String   @id @default(cuid())
+  companyId     String
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  city          String
+  neighborhoods String[] @default([])
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([companyId, city])
+  @@index([companyId])
+  @@index([city])
+  @@map("company_service_areas")
+}
+
+// ===================== SUBSCRIPTIONS (recurring billing) =====================
+//
+// A self-serve subscription for a Company, billed with manual one-off Tap
+// charges — no card is ever saved. Created when a prospect picks a paid plan
+// on /register: starts as `trialing` for 14 days, then the first one-off
+// charge flips it `active` for one month. A daily cron
+// (subscriptions/cron/charge) suspends any subscription whose period has
+// elapsed without a fresh manual payment (`past_due`); the owner resumes by
+// paying again through the same subscribe flow. The customer can also cancel
+// from the dashboard; cancellation takes effect at period end
+// (cancelAtPeriodEnd) instead of prompting for renewal.
+
+enum SubscriptionStatus {
+  trialing // free-trial window; full access, not yet charged
+  active // paid and current
+  past_due // period elapsed with no renewal payment yet; company suspended
+  canceled // ended (cancel-at-period-end reached)
+}
+
+model Subscription {
+  id        String             @id @default(cuid())
+  companyId String             @unique
+  company   Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  planId    String
+  plan      Plan               @relation(fields: [planId], references: [id])
+  status    SubscriptionStatus @default(trialing)
+
+  // Trial end == first charge date. While trialing, currentPeriodEnd == trialEndsAt.
+  trialEndsAt        DateTime?
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime // renewal-due date (the cron sweeps rows where this <= now)
+
+  // Cancellation: flagged now, applied when currentPeriodEnd is reached.
+  cancelAtPeriodEnd Boolean   @default(false)
+  canceledAt        DateTime?
+
+  // Legacy: unused since billing moved to manual one-off charges (kept, not
+  // migrated, so historic rows aren't touched).
+  failedAttempts Int @default(0)
+
+  // Legacy: Tap saved-card references from the retired card-save flow. Never
+  // populated by the current one-off-charge flow.
+  tapCustomerId         String?
+  tapCardId             String?
+  tapPaymentAgreementId String?
+  cardBrand             String?
+  cardLast4             String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  payments Payment[]
+
+  @@index([status])
+  @@index([currentPeriodEnd])
+  @@map("subscriptions")
+}
+
+// ===================== TRIAL EXTENSION REQUESTS =====================
+//
+// A suspended (trial_expired) company's manager may ask for 30 more free
+// days instead of subscribing right away. Unlike the instant self-serve
+// trial start, this always requires admin review (see the onboarding page's
+// "طلبات تجديد التجربة" section) — approving pushes Company.trialEndsAt out
+// 30 days and reactivates the company; rejecting leaves it suspended.
+
+enum TrialExtensionStatus {
+  pending
+  approved
+  rejected
+}
+
+model TrialExtensionRequest {
+  id            String               @id @default(cuid())
+  companyId     String
+  company       Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  status        TrialExtensionStatus @default(pending)
+  daysRequested Int                  @default(30)
+
+  requestedById String
+  // Cascades on delete of the requester — see Property.owner's comment.
+  requestedBy   User      @relation("TrialExtensionRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  reviewedById  String?
+  reviewedBy    User?     @relation("TrialExtensionReviewer", fields: [reviewedById], references: [id])
+  reviewedAt    DateTime?
+  adminNote     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+  @@index([status])
+  @@map("trial_extension_requests")
+}
+
+// ===================== COMPANY PARTNERSHIPS (operator <-> executor) =====================
+//
+// Before an operating company can create a cleaning/maintenance Task, it
+// must hold an APPROVED partnership with an executor Company (type
+// cleaning|maintenance) of the matching type — request/accept-reject between
+// two companies. Capped at 2 approved-or-pending partnerships per
+// (operatorCompanyId, executorType) pair, enforced in the API route (see
+// src/lib/partnerships.ts + POST /api/company-partnerships) — not expressible
+// as a plain DB constraint. `operatorCompanyId`/`executorCompanyId` are plain
+// columns (no @relation to Company) so names are batch-resolved by hand in
+// the route, and history survives even if a Company is later deactivated.
+//
+// `backfilled` rows are written once by prisma/backfill-company-
+// partnerships.ts for operator/executor pairs that already had task history
+// before this feature shipped — grandfathered as `approved`, bypassing the
+// 2-cap (the cap only lives in the POST route, never checked by the direct-
+// Prisma backfill script).
+
+enum CompanyPartnershipStatus {
+  pending
+  approved
+  rejected
+  withdrawn
+  ended
+}
+
+model CompanyPartnership {
+  id     String                   @id @default(cuid())
+  status CompanyPartnershipStatus @default(pending)
+
+  operatorCompanyId String
+  executorCompanyId String
+  // Copied from the executor Company's `type` at creation time ('cleaning' |
+  // 'maintenance') so the cap query and the task-creation gate never need to
+  // join Company.
+  executorType      CompanyType
+
+  requestedById String
+  // Cascades on delete of the requester — see Property.owner's comment.
+  requestedBy   User      @relation("CompanyPartnershipRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  respondedById String?
+  respondedBy   User?     @relation("CompanyPartnershipResponder", fields: [respondedById], references: [id])
+  respondedAt   DateTime?
+  note          String?
+
+  // true only for rows written by the one-off backfill script — see doc
+  // comment above.
+  backfilled Boolean @default(false)
+
+  // true when the partnership was created ALREADY-APPROVED as part of the
+  // operator itself creating the executor company (POST /api/companies/
+  // executor): the operator founded the partner, so there is no second party
+  // to ask and the handshake is skipped by design. Kept as a first-class
+  // flag (not a note string) so the origin of the relationship stays
+  // queryable/traceable — mirrors `backfilled` above.
+  autoCreated Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([operatorCompanyId, executorType, status])
+  @@index([executorCompanyId, status])
+  @@map("company_partnerships")
+}
+
+// ===================== CONTACT REQUESTS (lead capture) =====================
+//
+// A pre-sales lead submitted from the public /request-contact page (reached
+// from the "ابدأ الآن" button on /how-it-works) — a prospect who isn't ready
+// to self-serve register and wants the team to reach out instead. Never
+// hard-deleted: `contactedAt` records when an admin followed up (soft-archive
+// convention, same as elsewhere in this schema).
+
+model ContactRequest {
+  id          String @id @default(cuid())
+  companyName String
+  fullName    String
+  email       String
+  phone       String
+
+  // null = new/unreviewed; set = archived ("تم التواصل").
+  contactedAt   DateTime?
+  contactedById String?
+  contactedBy   User?     @relation("ContactRequestReviewer", fields: [contactedById], references: [id])
+
+  // Employee sales pipeline: which staff member currently owns following up
+  // this lead. Independent of contactedById (who actually closed/archived it).
+  assignedToId String?
+  assignedTo   User?   @relation("ContactRequestAssignee", fields: [assignedToId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([contactedAt])
+  @@index([createdAt])
+  @@index([assignedToId])
+  @@map("contact_requests")
+}
+
+// One row per anonymous browser that opened the public marketing site — the
+// id is a client-generated token persisted in the visitor's localStorage, so
+// counting rows = unique visitors and `lastSeenAt` gives "visitors today"
+// without storing one row per page view (the admin dashboard only needs the
+// two counts). Deliberately no IP/user-agent: a counter, not analytics.
+model SiteVisitor {
+  id          String   @id
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+  visitCount  Int      @default(1)
+
+  @@index([lastSeenAt])
+  @@map("site_visitors")
+}
+
+// ===================== SUPPORT TICKETS =====================
+//
+// Per-user technical-support ticketing. Each ticket is OWNED by the user that
+// raised it (userId) and isolated to that user's tenant (companyId, cached for
+// fast scoping). A normal user sees only their own tickets; an admin acts as
+// the support team and sees every ticket. Replies form a simple thread; staff
+// replies are flagged with isStaff so the UI can render them on the support
+// side of the conversation.
+
+model SupportTicket {
+  id       String          @id @default(cuid())
+  number   String          @unique // human-friendly ref, e.g. SUP-2024-310
+  subject  String
+  category SupportCategory @default(technical)
+  priority SupportPriority @default(medium)
+  status   SupportStatus   @default(open)
+
+  // Owner / tenant scoping.
+  userId        String
+  // Cascades on delete of the requester — see Property.owner's comment.
+  user          User    @relation("SupportRequester", fields: [userId], references: [id], onDelete: Cascade)
+  requesterName String // cached display name at creation time
+  companyId     String? // cached tenant key for isolation (may be null for admin)
+
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  replies   SupportReply[]
+
+  @@index([userId])
+  @@index([companyId])
+  @@index([status])
+  @@map("support_tickets")
+}
+
+model SupportReply {
+  id         String   @id @default(cuid())
+  text       String
+  // Cached author identity at the time of the reply.
+  authorId   String
+  // Cascades on delete of the author — see Property.owner's comment.
+  author     User     @relation("SupportReplyAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  authorName String
+  isStaff    Boolean  @default(false)
+  at         DateTime @default(now())
+
+  ticketId String
+  ticket   SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+  @@map("support_replies")
+}
+
+// ===================== SITE CONTENT (landing-page CMS) =====================
+//
+// Stores admin-editable OVERRIDES for the public marketing landing page. The
+// built-in defaults live in code (src/components/marketing/content.ts); a row
+// here holds only the fields an admin changed. At render time the API deep-
+// merges this override over the code defaults, so any field left untouched
+// (or any future field added in code) keeps working without a migration.
+//
+// Identified by a stable `key` (currently the single value "landing"); the
+// `ar`/`en` JSON columns mirror the MarketingContent shape per locale.
+model SiteContent {
+  id        String   @id @default(cuid())
+  key       String   @unique // e.g. "landing"
+  // Partial MarketingContent override per locale (JSON, deep-merged over code).
+  ar        Json     @default("{}")
+  en        Json     @default("{}")
+  // Audit: who last saved and when (cached display name for convenience).
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("site_content")
+}
+
+// ─────────────────────────── Changelog notifications ───────────────────────────
+//
+// The changelog CONTENT (what's new per version) lives in the developer-
+// maintained CHANGELOG.md file, parsed at runtime. These two tables only hold
+// the notification layer the admin manages from the dashboard:
+//
+//   ChangelogSubscriber   — the email addresses that receive update emails.
+//   ChangelogNotification — an audit row per (version → send), so the admin
+//                           can see what was sent and we never double-notify
+//                           the same version by accident.
+
+model ChangelogSubscriber {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  // Soft on/off without deleting (keeps history). Inactive => not emailed.
+  active    Boolean  @default(true)
+  // Cached display name of the admin who added it (audit only).
+  addedBy   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("changelog_subscribers")
+}
+
+model ChangelogNotification {
+  id         String   @id @default(cuid())
+  // The CHANGELOG version this notification was for, e.g. "0.3.1".
+  version    String
+  // How many subscribers it was sent to / how many succeeded.
+  recipients Int      @default(0)
+  succeeded  Int      @default(0)
+  failed     Int      @default(0)
+  // Cached display name of the admin who triggered the send.
+  sentBy     String?
+  createdAt  DateTime @default(now())
+
+  @@index([version])
+  @@map("changelog_notifications")
+}
+
+/// Generic key-value store for runtime app settings that admins can toggle
+/// from the dashboard without a redeploy (e.g. the OTP "dev mode" switch).
+/// Values are stored as strings; callers parse as needed.
+model AppSetting {
+  key       String   @id
+  value     String
+  // Cached display name of the admin who last changed it (audit only).
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@map("app_settings")
+}
+
+// ===================== OWNER FINANCE (commission engine + payouts) =====================
+
+// How a commission is computed for a matching set of bookings.
+//   - percentage : commission = round(booking.totalAmount * rate/100)
+//   - flat       : commission = flatAmount per booking (in whole SAR)
+enum CommissionBasis {
+  percentage
+  flat
+}
+
+// A reusable rule that the commission engine applies to bookings to derive the
+// operator commission automatically (instead of manual commission entry).
+//
+// Scoping (most specific wins): a rule may target a single owner, a single
+// property, or apply company-wide (all null = the company default rule). The
+// engine picks the highest-priority matching rule per booking.
+model CommissionRule {
+  id         String          @id @default(cuid())
+  name       String
+  basis      CommissionBasis @default(percentage)
+  // For percentage basis: 0..100 (stored as a number, e.g. 12.5). Ignored for flat.
+  rate       Float           @default(0)
+  // For flat basis: whole SAR charged per booking. Ignored for percentage.
+  flatAmount Int             @default(0)
+  // Optional narrowing. null = wildcard (matches anything at that dimension).
+  ownerId    String?
+  propertyId String?
+  // Optional booking-source narrowing (e.g. only "airbnb"); null = any source.
+  source     BookingSource?
+  // Higher priority wins when several rules match the same booking.
+  priority   Int             @default(0)
+  isActive   Boolean         @default(true)
+  companyId  String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@index([ownerId])
+  @@index([propertyId])
+  @@index([companyId])
+  @@map("commission_rules")
+}
+
+// A ledger entry linking an OWNER to a BOOKING for payout tracking. One row is
+// created per revenue-generating booking; it captures the gross, the engine's
+// computed commission, and any expenses attributed to that booking, so the
+// owner's net payable is auditable per booking. A `paidOut` flag + `paidAt`
+// records when the owner has actually been settled.
+model OwnerAccount {
+  id          String    @id @default(cuid())
+  ownerId     String
+  bookingId   String    @unique
+  propertyId  String
+  // Snapshot of the booking gross at time of computation (whole SAR).
+  grossAmount Int       @default(0)
+  // Commission the engine computed for this booking (whole SAR).
+  commission  Int       @default(0)
+  // Expenses attributed to this booking (whole SAR).
+  expenses    Int       @default(0)
+  // Net owed to the owner = gross - commission - expenses (whole SAR).
+  netPayable  Int       @default(0)
+  // Id of the CommissionRule that produced `commission` (audit; nullable).
+  ruleId      String?
+  paidOut     Boolean   @default(false)
+  paidAt      DateTime?
+  companyId   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([ownerId])
+  @@index([propertyId])
+  @@index([companyId])
+  @@index([paidOut])
+  @@map("owner_accounts")
+}
+
+// ============== CHANNEL CONNECTION REQUESTS (Channex OTA linking) ==============
+//
+// Channex does NOT auto-discover a client's OTA listings. Every OTA needs that
+// client's own identifier handed to Channex (`hotel_id` / hotel code / account
+// credentials), and OAuth channels (Airbnb) need the host to approve an
+// authorization link from their own OTA account. Neither is something VIORA can
+// guess, and neither is something the operating company can do inside Channex —
+// the Channex console is VIORA's, the client must never see it.
+//
+// So the operator SUBMITS a request from their property card (choosing the
+// platform and filling in exactly the fields that platform's Channex adapter
+// declares), and a platform admin FULFILS it from /channels. Fulfilment is
+// automated through the Channex Channel API where possible (create channel →
+// activate → full ARI sync) with a manual fallback for when a call fails.
+//
+// Mirrors the CompanyPartnership / TrialExtensionRequest shape: a requester-side
+// POST route plus an `[id]` PATCH review route, with the terminal states kept as
+// rows (never deleted) so the history stays auditable.
+
+enum ChannelRequestStatus {
+  pending // submitted, waiting on a platform admin
+  awaiting_link // OAuth channel: the authorization link has not been produced yet
+  link_sent // link delivered to the operator, waiting for the host to approve on the OTA
+  in_progress // pipeline running, or host approved and mapping/activation under way
+  connected // channel active in Channex, full sync fired
+  failed // a Channex call failed — `error` holds why, an admin can retry
+  rejected
+  cancelled // withdrawn by the operator before fulfilment
+}
+
+model ChannelConnectionRequest {
+  id     String               @id @default(cuid())
+  status ChannelRequestStatus @default(pending)
+
+  // Channex adapter code (e.g. "booking", "airbnb", "expedia") and the display
+  // title captured at submit time — the catalogue is fetched live from Channex
+  // (`GET /channels/list`), so a title snapshot keeps old rows readable even if
+  // Channex renames or retires an adapter.
+  channelCode  String
+  channelTitle String
+  // true when the adapter authorises via OAuth instead of credentials (Airbnb).
+  // Drives the whole UX: the submit button reads «طلب رابط الربط» instead of
+  // «طلب المزامنة الآن», and fulfilment goes through generateAuthLink().
+  oauth        Boolean @default(false)
+
+  // The operator-entered values, keyed by the adapter's own param keys — the
+  // shape is Channex's, not ours, so it stays JSON rather than becoming columns.
+  settings   Json
+  // Which `settings` keys hold values sealed with lib/settings/secret-box —
+  // password-typed params (OTA account passwords / API keys). Recorded here so
+  // reads know what to unseal without re-fetching the adapter descriptor.
+  secretKeys String[]
+
+  channexChannelId String?
+  // Airbnb-style authorization URL + its expiry (Channex issues 2h links).
+  authUrl          String?
+  authUrlExpiresAt DateTime?
+  // One-time token handed to Channex as the connection-link `token` and echoed
+  // back on the redirect — this is what authorises the public callback route,
+  // which has no session. Single use: cleared once consumed.
+  authToken        String?   @unique
+
+  adminNote String?
+  error     String?
+
+  propertyId String
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  // Data-isolation tenant key, mirroring Property.companyId at submit time so
+  // the operator's list query never has to join Property.
+  companyId  String?
+
+  requestedById String
+  // Cascades on delete of the requester — same convention as Property.owner.
+  requestedBy   User      @relation("ChannelRequestRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  reviewedById  String?
+  reviewedBy    User?     @relation("ChannelRequestReviewer", fields: [reviewedById], references: [id])
+  reviewedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([companyId])
+  // Drives the "is there already a live request for this platform?" guard in the
+  // POST route. NOT a unique index: terminal rows (rejected/cancelled/failed)
+  // must be allowed to coexist with a fresh attempt, which a DB constraint
+  // cannot express.
+  @@index([propertyId, channelCode])
+  @@map("channel_connection_requests")
+}
+
+// Admin-team RBAC — Phase 2 (2026-08-24): the view/create/edit/delete matrix
+// from lib/admin-roles.ts, made DB-backed so the CEO can edit it live via
+// /admin-roles instead of a code deploy. One row per (role, module) pair; the
+// role set stays the fixed AdminRole enum (8 roles) — this table only makes
+// the ACTIONS editable, not the roster of roles itself. Seeded 1:1 from the
+// static DEFAULT_ADMIN_ROLE_MATRIX by migration 20260824190000_role_permissions.
+model RolePermission {
+  id        String    @id @default(cuid())
+  role      AdminRole
+  // One of the 22 fixed module keys (lib/admin-roles.ts MODULE_KEYS) — kept
+  // as a plain string rather than an enum so a future new module never needs
+  // a migration, only a new seeded row.
+  module    String
+  // Subset of view/create/edit/delete.
+  actions   String[]
+  updatedAt DateTime  @updatedAt
+
+  @@unique([role, module])
+  @@map("role_permissions")
+}

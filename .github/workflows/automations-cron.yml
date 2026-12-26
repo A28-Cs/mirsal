@@ -1,0 +1,28 @@
+name: Automations cron
+
+# Vercel Hobby plans only allow a daily Cron entry, but the automations
+# engine's scheduled triggers (before_checkin / before_checkout — lock codes,
+# payment reminders) need to be checked roughly every 15 minutes to catch
+# each booking's fire window (see src/app/api/automations/cron/route.ts).
+# This workflow is the free substitute for Vercel Cron: same endpoint, same
+# CRON_SECRET, just triggered from GitHub's scheduler instead.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call /api/automations/cron
+        run: |
+          status=$(curl -sS -o /tmp/body.txt -w '%{http_code}' \
+            -X POST 'https://viora-jet.vercel.app/api/automations/cron' \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
+          echo "HTTP $status"
+          cat /tmp/body.txt
+          if [ "$status" -ge 400 ]; then
+            echo "::error::automations cron endpoint returned $status"
+            exit 1
+          fi

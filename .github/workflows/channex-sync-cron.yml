@@ -1,0 +1,35 @@
+name: Channex sync worker cron
+
+# Drains the Channex outbox AND reconciles open channel connection requests
+# against Channex (see docs/CHANNEX_ARI_SYNC.md) — the second job is what turns
+# a request «متصل» on its own once an admin finishes the connection in the
+# Channex console, since Channex has no "channel created" webhook.
+#
+# vercel.json only
+# schedules this endpoint once a day (Vercel Hobby-plan limit), and there's
+# no access to run an always-on process on the external server, so this
+# workflow is the free substitute — same pattern as automations-cron.yml.
+# GitHub Actions' schedule trigger has a 5-minute floor (and can slip further
+# under load), so this is a "few minutes" cadence, not the ~10s the sync
+# engine was originally designed for — availability/rate changes reach
+# Channex within minutes instead of instantly.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call /api/channel-manager/channex/sync-worker
+        run: |
+          status=$(curl -sS -o /tmp/body.txt -w '%{http_code}' \
+            -X POST 'https://viora-jet.vercel.app/api/channel-manager/channex/sync-worker' \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}")
+          echo "HTTP $status"
+          cat /tmp/body.txt
+          if [ "$status" -ge 400 ]; then
+            echo "::error::channex sync-worker endpoint returned $status"
+            exit 1
+          fi

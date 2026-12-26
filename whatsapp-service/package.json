@@ -1,0 +1,17 @@
+{
+  "name": "viora-whatsapp-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VIORA standalone WhatsApp gateway (whatsapp-web.js). Runs WhatsApp Web via Puppeteer in a long-lived process and exposes a small HTTP API that the VIORA app talks to.",
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "whatsapp-web.js": "^1.26.0"
+  }
+}

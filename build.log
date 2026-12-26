@@ -1,0 +1,153 @@
+
+> webapp@0.8.2 build
+> next build
+
+▲ Next.js 16.2.9 (Turbopack)
+- Environments: .env.local, .env
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 78s
+  Running TypeScript ...
+  Finished TypeScript in 96s ...
+  Collecting page data using 1 worker ...
+  Generating static pages using 1 worker (0/37) ...
+  Generating static pages using 1 worker (9/37) 
+  Generating static pages using 1 worker (18/37) 
+  Generating static pages using 1 worker (27/37) 
+✓ Generating static pages using 1 worker (37/37) in 3.2s
+  Finalizing page optimization ...
+
+Route (app)
+┌ ƒ /
+├ ○ /_not-found
+├ ƒ /about
+├ ƒ /api/access-codes
+├ ƒ /api/access-codes/[id]
+├ ƒ /api/access-logs
+├ ƒ /api/admin/overview
+├ ƒ /api/admin/settings/channex
+├ ƒ /api/admin/settings/otp-mode
+├ ƒ /api/admin/settings/ttlock
+├ ƒ /api/admin/settings/whatsapp
+├ ƒ /api/auth/logout
+├ ƒ /api/auth/me
+├ ƒ /api/auth/request-otp
+├ ƒ /api/auth/verify-otp
+├ ƒ /api/automations
+├ ƒ /api/automations/[id]
+├ ƒ /api/automations/cron
+├ ƒ /api/automations/logs
+├ ƒ /api/automations/meta
+├ ƒ /api/bookings
+├ ƒ /api/bookings/[id]
+├ ƒ /api/changelog
+├ ƒ /api/changelog/notify
+├ ƒ /api/changelog/subscribers
+├ ƒ /api/changelog/subscribers/[id]
+├ ƒ /api/changelog/test
+├ ƒ /api/channel-manager/listings
+├ ƒ /api/channel-manager/publish
+├ ƒ /api/channel-manager/status
+├ ƒ /api/channels/push
+├ ƒ /api/channels/push/all
+├ ƒ /api/channels/sync
+├ ƒ /api/channels/sync/all
+├ ƒ /api/companies
+├ ƒ /api/companies/[id]
+├ ƒ /api/companies/[id]/properties
+├ ƒ /api/companies/[id]/report
+├ ƒ /api/companies/[id]/staff
+├ ƒ /api/companies/[id]/staff/[userId]
+├ ƒ /api/companies/[id]/subscribe
+├ ƒ /api/companies/[id]/units
+├ ƒ /api/contact
+├ ƒ /api/contracts
+├ ƒ /api/contracts/[id]
+├ ƒ /api/dashboard
+├ ƒ /api/ical/[unitId]
+├ ƒ /api/locks
+├ ƒ /api/locks/[id]
+├ ƒ /api/locks/[id]/logs
+├ ƒ /api/locks/[id]/unlock
+├ ƒ /api/locks/status
+├ ƒ /api/messages
+├ ƒ /api/messages/status
+├ ƒ /api/notifications
+├ ƒ /api/notifications/[id]
+├ ƒ /api/payments
+├ ƒ /api/payments/[id]
+├ ƒ /api/payments/[id]/simulate
+├ ƒ /api/payments/status
+├ ƒ /api/payments/webhook
+├ ƒ /api/plans
+├ ƒ /api/plans/[id]
+├ ƒ /api/properties
+├ ƒ /api/properties/[id]
+├ ƒ /api/properties/[id]/documents
+├ ƒ /api/properties/[id]/documents/[docId]
+├ ƒ /api/site-content
+├ ƒ /api/support
+├ ƒ /api/support/[id]
+├ ƒ /api/task-categories
+├ ƒ /api/task-categories/[id]
+├ ƒ /api/tasks
+├ ƒ /api/tasks/[id]
+├ ƒ /api/transactions
+├ ƒ /api/transactions/[id]
+├ ƒ /api/units
+├ ƒ /api/units/[id]
+├ ƒ /api/units/[id]/documents
+├ ƒ /api/units/[id]/documents/[docId]
+├ ƒ /api/users
+├ ƒ /api/users/[id]
+├ ƒ /api/whatsapp/inbound
+├ ƒ /api/whatsapp/send
+├ ƒ /api/whatsapp/status
+├ ○ /apple-icon.png
+├ ○ /automations
+├ ○ /bookings
+├ ○ /calendar
+├ ○ /changelog
+├ ○ /channels
+├ ○ /clients
+├ ƒ /contact
+├ ○ /contracts
+├ ○ /dashboard
+├ ƒ /faq
+├ ƒ /features
+├ ○ /financial
+├ ○ /icon.png
+├ ƒ /integrations
+├ ○ /landing-cms
+├ ○ /locks
+├ ○ /login
+├ ○ /maintenance
+├ ○ /onboarding
+├ ○ /owners
+├ ƒ /pay/[id]
+├ ○ /pay/back
+├ ○ /pay/success
+├ ○ /payments
+├ ○ /plans
+├ ƒ /privacy
+├ ○ /properties
+├ ƒ /properties/[id]
+├ ○ /register
+├ ○ /register/back
+├ ○ /register/success
+├ ○ /reports
+├ ○ /robots.txt
+├ ○ /settings
+├ ○ /sitemap.xml
+├ ○ /store
+├ ○ /support
+├ ○ /tasks
+├ ƒ /terms
+├ ○ /units
+├ ƒ /units/[id]/maintenance
+└ ○ /users
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

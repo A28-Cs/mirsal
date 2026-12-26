@@ -1,0 +1,1370 @@
+@import "tailwindcss";
+
+/* ══════════════════════════════════════════════════════════════════════
+   CLIENT DESIGN SYSTEM  (ported from design/Samples — landing + dashboard)
+   ---------------------------------------------------------------------
+   The client's two reference builds (a landing page and a dashboard) share
+   one warm-luxury identity expressed as semantic tokens. We register them
+   with `@theme inline` so Tailwind emits `bg-primary`, `text-accent`,
+   `border-border`, `bg-gold/10` … and — because `inline` keeps the
+   `var(--x)` reference at the use site — the SAME utility can resolve to
+   different values inside a scope.
+
+   Scopes:
+     :root        → landing values (espresso primary, gold accent, cream page)
+     .viora-app   → dashboard values (gold primary, ivory page)
+     .dark …      → dark variants of both
+
+   None of these names collide with Tailwind's built-in palette, so the
+   existing screens (which use literal utilities like `bg-gray-50`) are
+   untouched.
+   ══════════════════════════════════════════════════════════════════════ */
+@theme inline {
+  /* Brand-lockup exception only now (see layout.tsx): the "VIORA" wordmark
+     on /login and /register still reads Noto Kufi Arabic directly via this
+     token. Everything else — including marketing headings that used to read
+     `--font-display` through `.mkt-display` — inherits Cairo from `body`. */
+  --font-display: var(--font-kufi-arabic), var(--font-plex-arabic), sans-serif;
+
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+  --color-brown: var(--brown);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  /* Danger/error red — one consistent value across every scope (landing,
+     dashboard, tasks-theme), unlike primary/background which intentionally
+     differ per scope. Registered here even though nothing previously defined
+     it: `text-destructive`/`bg-destructive`/`border-destructive` were already
+     used across the app (task reject buttons, blocked-partner badges, form
+     validation) with no matching --destructive custom property, so those
+     utilities silently resolved to nothing. */
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  /* Floating menus/dropdowns (the tasks module's "⋯" menu). Same
+     never-registered story as --destructive above: `bg-popover` resolved to
+     nothing, so the menu rendered transparent over the page. Each scope
+     below pins it to its own elevated-surface value. */
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+
+  /* Dashboard brand tokens (used by the sample's dashboard screens) */
+  --color-viora-gold: var(--viora-gold);
+  --color-viora-gold-soft: var(--viora-gold-soft);
+  --color-viora-ink: var(--viora-ink);
+  --color-viora-ivory: var(--viora-ivory);
+  --color-viora-line: var(--viora-border);
+
+  /* Tokens introduced by the "Clean Sweep" tasks-module reference
+     (design/Samples/Clean Sweep) — registered globally so `bg-surface`,
+     `border-input`, `bg-priority-*` exist as utilities, but only the
+     `.tasks-theme` scope (see below) gives them the reference's actual
+     values; everywhere else they fall back to neutral defaults in :root. */
+  --color-surface: var(--surface);
+  --color-input: var(--input);
+  --color-priority-urgent: var(--priority-urgent);
+  --color-priority-high: var(--priority-high);
+  --color-priority-medium: var(--priority-medium);
+  --color-priority-low: var(--priority-low);
+  /* Shadows from the same reference — not scope-dependent (no dark variant
+     in the source), so registered directly rather than through a var(). */
+  --shadow-soft: 0 1px 2px oklch(0.35 0.04 70 / 6%), 0 8px 24px -12px oklch(0.35 0.04 70 / 18%);
+  --shadow-lifted: 0 24px 60px -24px oklch(0.35 0.05 70 / 30%);
+
+  /* Radius ladder from the same reference. Its styles.css wires Tailwind's
+     rounded-* scale to a scope-level --radius exactly like this; that wiring
+     was never ported, so `.tasks-theme`'s --radius: 0.9rem sat unused and the
+     module rendered Tailwind's static defaults — 16px cards / 6px inputs
+     instead of the reference's 22.4px / 12.4px. Because this block is
+     `inline`, the calc() below is embedded at each usage site and --radius
+     resolves from the nearest scope: :root pins 0.5rem (which reproduces
+     Tailwind's default sm/md/lg/xl/2xl sizes to the pixel, so every screen
+     outside .tasks-theme is unchanged) while .tasks-theme's 0.9rem finally
+     takes effect. 3xl/4xl stay static on purpose — only marketing uses them
+     and those sizes must not move. */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+
+  /* Per-status accent for the tasks module's board/list/table/drawer (the
+     Operational Task Workspace redesign). taskStatusConfig in lib/config.ts
+     deliberately keeps ONE shared badge color everywhere else in the app
+     (see its own comment) — these five tokens are additive and consumed only
+     by the tasks module's StatusBadge, never by the shared config's
+     label/color/bg fields. Same single-hue-per-token shape as --priority-*
+     above (used as a dot color and, via opacity utilities, a tint
+     background), and likewise not redefined in dark mode — consistent with
+     how --priority-* already behaves across themes. */
+  --color-status-new: var(--status-new);
+  --color-status-assigned: var(--status-assigned);
+  --color-status-progress: var(--status-progress);
+  --color-status-completed: var(--status-completed);
+  --color-status-approved: var(--status-approved);
+
+  /* Semantic health pairs introduced by the Smart Locks module (reference:
+     design-boost-glow.lovable.app), which communicates a lock's condition
+     through soft-tinted chips rather than the flat status dots the tasks
+     module uses: `bg-success-soft` + `text-success-foreground` for
+     connected/active, the `warning` pair for low battery / needs-linking.
+     Registered globally (so the utilities exist) but only `.locks-theme`
+     gives them real values; :root below supplies neutral fallbacks. */
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft: var(--warning-soft);
+}
+
+/* Type scale — back to Tailwind's standard steps. The earlier site-wide bump
+   (base 17px, hero up to 66px) read as oversized with Cairo, whose large
+   x-height already makes text look bigger than the same size in Plex. The
+   only override kept is a 13px floor on `xs` so tiny labels stay legible;
+   every other `text-*` utility resolves to Tailwind's default size. */
+@theme {
+  --text-xs: 0.8125rem; /* 12px -> 13px legibility floor */
+}
+
+:root {
+  /* Luxury VIORA palette — warm sand, deep brown, gold */
+  --gold: oklch(0.63 0.09 72);
+  --gold-soft: oklch(0.74 0.08 80);
+  --brown: oklch(0.24 0.03 60);
+
+  /* Base corner radius for the ladder in @theme inline above. 0.5rem makes
+     rounded-sm/md/lg/xl/2xl resolve to Tailwind's own defaults
+     (4/6/8/12/16px) wherever no scope overrides it; .tasks-theme raises it
+     to the Clean Sweep reference's 0.9rem. */
+  --radius: 0.5rem;
+
+  /* Landing scope (reference: "Your Control Panel" sample) */
+  --background: oklch(0.972 0.006 85);
+  --foreground: oklch(0.27 0.02 58);
+  --card: oklch(0.99 0.004 85);
+  --card-foreground: oklch(0.27 0.02 58);
+  --primary: oklch(0.26 0.025 58);
+  --primary-foreground: oklch(0.97 0.006 85);
+  --secondary: oklch(0.93 0.012 84);
+  --secondary-foreground: oklch(0.27 0.02 58);
+  --muted: oklch(0.945 0.01 84);
+  --muted-foreground: oklch(0.52 0.025 65);
+  --accent: oklch(0.63 0.09 72);
+  --accent-foreground: oklch(0.98 0.01 84);
+  --border: oklch(0.9 0.014 82);
+  --ring: oklch(0.63 0.09 72);
+  --destructive: oklch(0.58 0.19 25);
+  --destructive-foreground: oklch(0.98 0.006 85);
+  --popover: oklch(0.99 0.004 85);
+  --popover-foreground: oklch(0.27 0.02 58);
+
+  /* Dashboard identity tokens (reference: "Your Control Panel (43)" sample) */
+  --viora-ivory: oklch(0.965 0.012 82);
+  --viora-ivory-elevated: oklch(0.985 0.008 82);
+  --viora-ink: oklch(0.22 0.015 50);
+  --viora-ink-soft: oklch(0.5 0.02 60);
+  --viora-gold: oklch(0.68 0.09 70);
+  --viora-gold-soft: oklch(0.88 0.05 75);
+
+  /* Fallback values for the Clean Sweep tokens (see @theme inline above) so
+     `bg-surface` / `border-input` / `bg-priority-*` never resolve to nothing
+     outside `.tasks-theme` — harmless neutrals in VIORA's own warm palette. */
+  --surface: var(--card);
+  --input: var(--border);
+  --priority-urgent: oklch(0.62 0.2 25);
+  --priority-high: oklch(0.72 0.16 55);
+  --priority-medium: var(--gold);
+  --priority-low: oklch(0.72 0.02 280);
+
+  /* Fallbacks for the success/warning pairs (see @theme inline) so
+     bg-success-soft / text-warning-foreground never resolve to nothing
+     outside .locks-theme. */
+  --success: oklch(0.72 0.11 158);
+  --success-foreground: oklch(0.3 0.06 158);
+  --success-soft: oklch(0.94 0.04 158);
+  --warning: oklch(0.75 0.13 70);
+  --warning-foreground: oklch(0.38 0.07 60);
+  --warning-soft: oklch(0.95 0.045 80);
+
+  /* Fallbacks for the status tokens (see @theme inline) so bg-status-* /
+     text-status-* never resolve to nothing outside .tasks-theme. */
+  --status-new: oklch(0.58 0.16 250);
+  --status-assigned: var(--gold);
+  --status-progress: oklch(0.6 0.1 195);
+  --status-completed: oklch(0.58 0.14 155);
+  --status-approved: oklch(0.5 0.1 60);
+}
+
+/* Dashboard scope — the same semantic utilities resolve to the dashboard
+   reference's values (gold primary on an ivory page).
+
+   Typography reference: the tasks module ("مهام التشغيل والنظافة", ported
+   from design/Samples/Clean Sweep) is the Typography Reference for the whole
+   site (not just the dashboard) — Cairo now lives on `body` below and every
+   scope, including this one, inherits it, so no font-family override is
+   needed here anymore. */
+.viora-app {
+  --background: var(--viora-ivory);
+  --foreground: var(--viora-ink);
+  --card: var(--viora-ivory-elevated);
+  --card-foreground: var(--viora-ink);
+  --popover: var(--viora-ivory-elevated);
+  --popover-foreground: var(--viora-ink);
+  --primary: var(--viora-gold);
+  --primary-foreground: var(--viora-ivory-elevated);
+  --secondary: oklch(0.93 0.015 80);
+  --secondary-foreground: var(--viora-ink);
+  --muted: oklch(0.93 0.012 80);
+  --muted-foreground: var(--viora-ink-soft);
+  --accent: var(--viora-gold-soft);
+  --accent-foreground: var(--viora-ink);
+  --border: oklch(0.88 0.015 80);
+  --ring: var(--viora-gold);
+}
+
+/* Tasks-module scope — the "Clean Sweep" reference design's own palette,
+   values copied verbatim from design/Samples/Clean Sweep (1)/src/styles.css.
+   Wraps only src/app/(dashboard)/tasks/**: warm sand/gold like the rest of
+   VIORA, but with its own surface/accent(cyan)/priority tokens and radius
+   the reference specifies — nested inside `.viora-app` so these declarations
+   simply override the inherited dashboard values for this subtree, without
+   touching any other module.
+   (Font-family is no longer set here — it's now on `.viora-app` above, since
+   this module is the dashboard's Typography Reference and every other screen
+   was made to match it, not the other way around.) */
+.tasks-theme {
+  --radius: 0.9rem;
+  --background: oklch(0.972 0.008 85);
+  --foreground: oklch(0.27 0.02 60);
+  --surface: oklch(0.985 0.006 85);
+  --card: oklch(0.995 0.003 85);
+  --card-foreground: oklch(0.27 0.02 60);
+  --popover: oklch(0.995 0.003 85);
+  --popover-foreground: oklch(0.27 0.02 60);
+  /* Was the Clean Sweep reference's own duller gold oklch(0.66 0.062 60) —
+     re-pinned to the exact oklch equivalent of the dashboard's signature
+     `.lux-btn` gold #C49A6C (user request: the module's buttons must match
+     that button's color exactly, not approximately). */
+  --primary: oklch(0.7147 0.0794 69.3);
+  --primary-foreground: oklch(0.99 0.005 85);
+  --secondary: oklch(0.945 0.012 85);
+  --secondary-foreground: oklch(0.33 0.025 60);
+  --muted: oklch(0.955 0.01 85);
+  --muted-foreground: oklch(0.55 0.02 65);
+  --accent: oklch(0.93 0.028 190);
+  --accent-foreground: oklch(0.38 0.06 200);
+  --border: oklch(0.9 0.012 80);
+  --input: oklch(0.9 0.012 80);
+  --ring: oklch(0.7147 0.0794 69.3);
+  --priority-urgent: oklch(0.62 0.2 25);
+  --priority-high: oklch(0.72 0.16 55);
+  --priority-medium: oklch(0.68 0.09 70);
+  --priority-low: oklch(0.72 0.02 280);
+
+  /* Status tokens — one hue per stage of the task lifecycle: new (slate,
+     "not started") → assigned (amber, "claimed") → progress (cyan, matches
+     this module's existing cleaning accent hue = "active work") → completed
+     (emerald) → approved (deep gold, matches --primary = "final, blessed"). */
+  --status-new: oklch(0.58 0.16 250);
+  --status-assigned: oklch(0.68 0.13 75);
+  --status-progress: oklch(0.6 0.1 195);
+  --status-completed: oklch(0.58 0.14 155);
+  --status-approved: oklch(0.55 0.09 60);
+}
+
+.dark {
+  --gold: oklch(0.75 0.1 75);
+  --gold-soft: oklch(0.85 0.07 80);
+  --brown: oklch(0.16 0.012 60);
+
+  --background: oklch(0.16 0.01 60);
+  --foreground: oklch(0.94 0.012 85);
+  --card: oklch(0.2 0.012 60);
+  --card-foreground: oklch(0.94 0.012 85);
+  --primary: oklch(0.94 0.012 85);
+  --primary-foreground: oklch(0.2 0.012 60);
+  --secondary: oklch(0.25 0.015 60);
+  --secondary-foreground: oklch(0.94 0.012 85);
+  --muted: oklch(0.25 0.015 60);
+  --muted-foreground: oklch(0.7 0.015 70);
+  --accent: oklch(0.75 0.1 75);
+  --accent-foreground: oklch(0.16 0.01 60);
+  --border: oklch(0.32 0.015 60);
+  --ring: oklch(0.75 0.1 75);
+  --destructive: oklch(0.65 0.18 25);
+  --destructive-foreground: oklch(0.98 0.006 85);
+  --popover: oklch(0.2 0.012 60);
+  --popover-foreground: oklch(0.94 0.012 85);
+
+  --viora-ivory: oklch(0.16 0.012 60);
+  --viora-ivory-elevated: oklch(0.21 0.012 60);
+  --viora-ink: oklch(0.94 0.01 82);
+  --viora-ink-soft: oklch(0.7 0.015 70);
+  --viora-gold: oklch(0.75 0.1 75);
+  --viora-gold-soft: oklch(0.4 0.06 70);
+}
+
+/* The dashboard scope hardcodes a few light neutrals; remap them for dark.
+   Everything else resolves through --viora-* which .dark already flipped. */
+.dark .viora-app {
+  --secondary: oklch(0.25 0.015 60);
+  --muted: oklch(0.25 0.015 60);
+  --accent: var(--viora-gold-soft);
+  --accent-foreground: var(--viora-ink);
+  --border: oklch(0.28 0.015 60);
+}
+
+/* Dark variant of the tasks-module scope — values copied verbatim from the
+   reference's own `.dark` block in styles.css. */
+.dark .tasks-theme {
+  --background: oklch(0.2 0.012 70);
+  --foreground: oklch(0.95 0.008 85);
+  --surface: oklch(0.24 0.014 70);
+  --card: oklch(0.25 0.014 70);
+  --card-foreground: oklch(0.95 0.008 85);
+  --popover: oklch(0.25 0.014 70);
+  --popover-foreground: oklch(0.95 0.008 85);
+  /* Same exact `.lux-btn` gold as the light scope — that button keeps its
+     #C49A6C fill in dark mode too, and the module's buttons must match it. */
+  --primary: oklch(0.7147 0.0794 69.3);
+  --primary-foreground: oklch(0.2 0.012 70);
+  --secondary: oklch(0.3 0.016 70);
+  --secondary-foreground: oklch(0.95 0.008 85);
+  --muted: oklch(0.3 0.016 70);
+  --muted-foreground: oklch(0.72 0.014 75);
+  --accent: oklch(0.35 0.04 200);
+  --accent-foreground: oklch(0.92 0.02 195);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: oklch(0.7147 0.0794 69.3);
+}
+
+/* Smart-Locks-module scope — the warm "soft surface" system the Smart Lock
+   Management redesign is modeled on (reference: design-boost-glow.lovable.app).
+   Standalone rather than an alias of `.tasks-theme`: the two share VIORA's
+   warm family, but this one carries the reference's own signature pieces that
+   tasks has no equivalent for — a dedicated success triplet for connectivity
+   chips, a deeper two-layer card shadow,
+   and a warm (not cyan) accent used as the hover tint on every interactive
+   row. Nested inside `.viora-app`, so anything not restated here still falls
+   back to the dashboard's values.
+
+   Brand note: the reference's own primary is oklch(63% .075 62). We do NOT
+   copy it — --primary below is VIORA's exact brand gold #C49A6C, so every
+   primary pill here matches the dashboard's signature solid-gold CTAs
+   ("بلاغ صيانة جديد" et al.) rather than introducing a second gold. */
+.locks-theme,
+.store-theme,
+.reports-theme {
+  --background: oklch(0.972 0.008 85);
+  --foreground: oklch(0.27 0.02 60);
+  --surface: oklch(0.985 0.006 85);
+  --card: oklch(0.995 0.003 85);
+  --card-foreground: oklch(0.27 0.02 60);
+  --popover: oklch(0.995 0.003 85);
+  --popover-foreground: oklch(0.27 0.02 60);
+  /* VIORA brand gold #C49A6C — same value the tasks module pinned, so the two
+     redesigned modules' primaries match exactly. */
+  --primary: oklch(0.7147 0.0794 69.3);
+  --primary-foreground: oklch(0.99 0.005 85);
+  --secondary: oklch(0.945 0.014 80);
+  --secondary-foreground: oklch(0.35 0.03 62);
+  --muted: oklch(0.95 0.01 82);
+  --muted-foreground: oklch(0.56 0.02 70);
+  /* Warm accent — the tint every hoverable row/timeline node uses. */
+  --accent: oklch(0.93 0.026 75);
+  --accent-foreground: oklch(0.34 0.04 60);
+  --border: oklch(0.9 0.012 80);
+  --input: oklch(0.9 0.012 80);
+  --ring: oklch(0.7147 0.0794 69.3);
+
+  /* Connectivity/health triplet — "connected", "active code", "healthy".
+     A dedicated soft-green pair rather than reusing --status-completed, so a
+     lock's connection chip reads as its own vocabulary. */
+  --success: oklch(0.72 0.11 158);
+  --success-foreground: oklch(0.3 0.06 158);
+  --success-soft: oklch(0.94 0.04 158);
+  /* Attention (low battery / unlinked) — warm amber, distinct from both the
+     gold primary and the destructive red. */
+  --warning: oklch(0.75 0.13 70);
+  --warning-foreground: oklch(0.38 0.07 60);
+  --warning-soft: oklch(0.95 0.045 80);
+
+  --shadow-card: 0 1px 2px oklch(0.4 0.03 60 / 0.04), 0 12px 32px -16px oklch(0.4 0.03 60 / 0.22);
+  --shadow-card-lift: 0 2px 4px oklch(0.4 0.03 60 / 0.05), 0 20px 44px -20px oklch(0.4 0.03 60 / 0.3);
+}
+
+/* Dark variant. The reference ships only stock slate-grey shadcn darks (its
+   own `.dark` block drops the warm identity entirely), so rather than copy
+   that regression these are authored to keep the warm charcoal VIORA already
+   uses in dark mode, with the chips re-tuned for contrast. */
+.dark .locks-theme,
+.dark .store-theme,
+.dark .reports-theme {
+  --background: oklch(0.2 0.012 70);
+  --foreground: oklch(0.95 0.008 85);
+  --surface: oklch(0.24 0.014 70);
+  --card: oklch(0.25 0.014 70);
+  --card-foreground: oklch(0.95 0.008 85);
+  --popover: oklch(0.25 0.014 70);
+  --popover-foreground: oklch(0.95 0.008 85);
+  --primary: oklch(0.7147 0.0794 69.3);
+  --primary-foreground: oklch(0.2 0.012 70);
+  --secondary: oklch(0.3 0.016 70);
+  --secondary-foreground: oklch(0.95 0.008 85);
+  --muted: oklch(0.3 0.016 70);
+  --muted-foreground: oklch(0.72 0.014 75);
+  --accent: oklch(0.36 0.035 70);
+  --accent-foreground: oklch(0.93 0.02 80);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 16%);
+
+  --success: oklch(0.72 0.11 158);
+  --success-foreground: oklch(0.86 0.11 158);
+  --success-soft: oklch(0.32 0.05 158);
+  --warning: oklch(0.78 0.12 75);
+  --warning-foreground: oklch(0.87 0.1 80);
+  --warning-soft: oklch(0.33 0.05 70);
+
+  --shadow-card: 0 1px 2px oklch(0 0 0 / 0.3), 0 12px 32px -16px oklch(0 0 0 / 0.6);
+  --shadow-card-lift: 0 2px 4px oklch(0 0 0 / 0.35), 0 20px 44px -20px oklch(0 0 0 / 0.7);
+}
+
+/* The three pieces of the reference's vocabulary that Tailwind utilities
+   can't express, kept as component classes exactly like the reference does
+   (its own `.surface-card` / `.code-chip`). Everything else in the module is
+   plain utilities composed in src/components/locks/lock-ui.ts. */
+.locks-theme .surface-card,
+.store-theme .surface-card,
+.reports-theme .surface-card {
+  background-color: var(--card);
+  border: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  border-radius: 20px;
+  box-shadow: var(--shadow-card);
+}
+.locks-theme .surface-card-hover,
+.store-theme .surface-card-hover,
+.reports-theme .surface-card-hover {
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.locks-theme .surface-card-hover:hover,
+.store-theme .surface-card-hover:hover,
+.reports-theme .surface-card-hover:hover {
+  box-shadow: var(--shadow-card-lift);
+  border-color: color-mix(in oklab, var(--primary) 40%, transparent);
+}
+
+/* Numerals as DATA: lock codes, PINs, TTLock ids, unit numbers, dates. A
+   purely typographic treatment (mono + tabular figures + slight negative
+   tracking) — deliberately NOT a filled pill, so a 4-digit PIN and a date
+   both read as machine values without adding visual weight to every row. */
+.locks-theme .code-chip,
+.store-theme .code-chip,
+.reports-theme .code-chip {
+  font-family: var(--font-plex-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+/* Base-layer border-color default for the tasks-module scope — mirrors the
+   reference's own `@layer base { * { border-color: var(--color-border); } }`
+   (design/Samples/Clean Sweep (1)/src/styles.css), which VIORA's globals.css
+   never had. Tailwind's bare `border`/`border-t`/`border-b`/`border-dashed`
+   utilities only ever set width + style, NEVER color — without this reset
+   every one of them silently fell back to `currentColor` (the near-black
+   text color), which is why card/section borders were rendering almost
+   black instead of the reference's soft neutral border. Wrapped in
+   `@layer base` (lowest priority) so any element that DOES specify an
+   explicit border-color utility (e.g. `border-input`, `border-destructive/30`)
+   still correctly overrides this default. Scoped to `.tasks-theme`/
+   `.locks-theme` only — never applied globally, so no other VIORA screen is
+   affected. */
+@layer base {
+  .tasks-theme,
+  .tasks-theme *,
+  .tasks-theme ::before,
+  .tasks-theme ::after,
+  .locks-theme,
+  .locks-theme *,
+  .locks-theme ::before,
+  .locks-theme ::after,
+  .store-theme,
+  .store-theme *,
+  .store-theme ::before,
+  .store-theme ::after,
+  .reports-theme,
+  .reports-theme *,
+  .reports-theme ::before,
+  .reports-theme ::after {
+    border-color: var(--border);
+  }
+}
+
+/* ── Luxe utilities from the landing reference ───────────────────────── */
+.gold-text {
+  background: linear-gradient(100deg, var(--gold-soft), var(--gold), var(--gold-soft));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.luxe-shadow {
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--brown) 6%, transparent),
+    0 24px 60px -24px color-mix(in oklab, var(--brown) 22%, transparent);
+}
+
+.luxe-card {
+  background: color-mix(in oklab, var(--card) 96%, transparent);
+  border: 1px solid color-mix(in oklab, var(--gold) 18%, var(--border));
+  box-shadow:
+    0 1px 0 color-mix(in oklab, var(--gold) 20%, transparent) inset,
+    0 20px 50px -30px color-mix(in oklab, var(--brown) 30%, transparent);
+}
+
+.gold-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--gold) 55%, transparent), transparent);
+}
+
+/* Inverted marketing panels (the "results" band + the closing CTA).
+   These are meant to be a warm DARK surface with cream text: in light mode they
+   punctuate the cream page, and in dark mode they must NOT flip to a bright
+   block (which `bg-primary` would, since primary inverts to cream in dark).
+   So they get an explicit espresso surface in light and a warm, gold-tinted
+   charcoal — slightly elevated from the page — in dark. */
+.lux-invert {
+  background: oklch(0.24 0.03 60);
+  color: oklch(0.96 0.01 85);
+}
+
+/* The /packages "featured" plan card: in light mode it's a plain white card
+   with a thick accent border instead of the solid espresso `.lux-invert`
+   surface (dark mode stays unchanged — see `.dark .lux-invert` below). The
+   two-class selector outranks the single-class `.lux-invert` rule above it,
+   but ties with `.dark .lux-invert` on specificity, so source order decides:
+   this must stay ABOVE `.dark .lux-invert` for dark mode to win the tie. */
+.plan-card-featured.lux-invert {
+  background: var(--card);
+  border-color: #ab8049;
+  border-width: 2px;
+  color: #ab8049;
+}
+
+.dark .lux-invert {
+  background: linear-gradient(160deg, oklch(0.24 0.025 68), oklch(0.185 0.015 60));
+  color: oklch(0.95 0.012 85);
+}
+
+/* .dark .lux-invert (above) doesn't touch border, so `.plan-card-featured`'s
+   thick #ab8049 border would otherwise leak into dark mode too. This
+   three-class selector outranks it unconditionally and restores the
+   original thin gold border dark mode already had. */
+.dark .plan-card-featured.lux-invert {
+  border-color: var(--gold);
+  border-width: 1px;
+}
+
+/* ── Booking-channel logo wall ───────────────────────────────────────────
+   The logos are transparent, full-colour brand marks. In LIGHT mode they sit
+   on a bright plaque so the coloured marks read. In DARK mode a bright plaque
+   would glare, so we drop it and recolour the marks themselves into a single
+   soft, warm silhouette (brightness(0) collapses to the alpha shape, invert
+   lifts it to a comfortable light grey — never a harsh pure white). */
+.logo-plaque {
+  background: #ffffff;
+}
+.logo-img {
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+.dark .logo-plaque {
+  background: transparent;
+}
+.dark .logo-img {
+  filter: brightness(0) invert(0.82);
+  opacity: 0.75;
+}
+.dark .group:hover .logo-img {
+  opacity: 1;
+}
+
+.fade-up {
+  animation: fade-up 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(22px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Dashboard shell helpers from the dashboard reference ────────────── */
+.dashboard-shell {
+  background-color: var(--viora-ivory);
+  background-image:
+    radial-gradient(ellipse at top left, color-mix(in oklab, var(--viora-gold) 8%, transparent), transparent 60%),
+    radial-gradient(ellipse at bottom right, color-mix(in oklab, var(--viora-gold) 5%, transparent), transparent 60%);
+}
+
+.dashboard-sidebar {
+  background-color: var(--viora-ivory);
+  color: var(--viora-ink);
+}
+
+.dashboard-card {
+  background-color: var(--viora-ivory-elevated);
+  border: 1px solid var(--viora-border);
+  border-radius: 0.875rem;
+  box-shadow:
+    0 1px 2px 0 color-mix(in oklab, var(--viora-ink) 4%, transparent),
+    0 8px 24px -12px color-mix(in oklab, var(--viora-ink) 8%, transparent);
+}
+
+/* The reference wordmark: wide-tracked, gold, light weight. We keep the
+   project's Arabic-capable brand font instead of pulling a new webfont. */
+.viora-wordmark {
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  color: var(--viora-gold);
+}
+
+/* Elegant thin icons across the dashboard (matches the reference). */
+.dashboard-shell svg.lucide,
+.dashboard-sidebar svg.lucide {
+  stroke-width: 1.5;
+}
+
+:root {
+  /* VIORA official brand identity — warm luxury (gold on cream).
+     Source: official brand sheet. Primary is gold, surfaces are warm cream,
+     and the "dark" tone is a warm charcoal (NOT the old navy).
+
+     PALETTE POLICY (per client, 2026-07):
+       • Backgrounds/surfaces use BEIGE / OFF-WHITE (cream) tokens below.
+       • The GOLD primary is used for interactive surfaces (buttons, active
+         nav, avatars, badges) instead of solid dark/black fills.
+       • The charcoal `--viora-secondary` (#2B2B2B) is reserved for TEXT only
+         (headings/body). Avoid solid black or dark-gray SURFACES. */
+  --viora-primary: #C49A6C;        /* gold — primary brand color */
+  --viora-primary-dark: #A87F50;   /* deeper gold for hover/pressed */
+  --viora-secondary: #2B2B2B;      /* charcoal — headings / dark surfaces */
+  --viora-accent: #C49A6C;         /* accent aligns to gold */
+  --viora-bg: #F7F4EF;             /* warm cream background */
+  --viora-card: #FFFFFF;
+  --viora-border: #E9E2D7;         /* warm border */
+  --viora-text: #2B2B2B;
+  --viora-text-muted: #6E6E6E;
+
+  /* Marketing site — Bester-inspired warm luxury palette.
+     Used only by the public landing page (.marketing scope) so the
+     dashboard keeps its existing look.
+     NOTE: we deliberately avoid the `--color-*` prefix because Tailwind v4
+     reserves it for its own color system, which broke text-[var(--color-…)]. */
+  /* Palette tuned to match the reference design (same-design-canvas.lovable.app),
+     which uses OKLCH tokens. We mirror those exact values so the landing page
+     reads identically — warm cream page, bronze gold accent, espresso text. */
+  --mkt-sand-50: oklch(97.2% 0.012 85);   /* page background (reference --background) */
+  --mkt-sand-100: oklch(94% 0.015 80);    /* muted surfaces (reference --muted) */
+  --mkt-sand-200: oklch(88% 0.02 80);     /* borders (reference --border) */
+  --mkt-brass-400: oklch(82% 0.06 80);    /* soft gold (reference --gold-soft) */
+  --mkt-brass-500: oklch(68% 0.09 75);    /* brand gold (reference --gold) */
+  --mkt-brass-600: oklch(55% 0.09 70);    /* darker gold for text/hover */
+  /* Warm espresso tone for primary text & dark surfaces (reference --foreground). */
+  --mkt-olive-900: oklch(24% 0.02 60);
+  --mkt-card: oklch(98.5% 0.008 85);      /* card surface (reference --card) */
+  --mkt-muted-fg: oklch(50% 0.02 70);     /* secondary text (reference --muted-foreground) */
+  --mkt-radius: 0.875rem;                 /* reference --radius */
+  --font-plex-arabic-fallback: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+/* The marketing site used to run IBM Plex Sans Arabic (and Noto Kufi Arabic
+   for headings, Amiri for a hero pull-quote) as its own reference-matched
+   typeface, independent of the dashboard's Cairo. Per a later request to
+   make the font consistent across the whole site — not just the dashboard —
+   the marketing scope no longer sets its own font-family and simply
+   inherits Cairo from `body` below, same as everywhere else. (Amiri is no
+   longer loaded at all — its one consumer, the hero pull-quote, now reads
+   Cairo too. `--font-kufi-arabic` stays loaded in layout.tsx only for the
+   "VIORA" wordmark lockups on /login and /register, which keep their own
+   brand typeface — see `[font-family:var(--font-display)]` on those pages.) */
+
+/* Weight/spacing treatment for landing hero titles (font-family now inherits
+   Cairo from body — see note above). */
+.marketing .mkt-display {
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.25;
+}
+
+/* Reference-style gold hairline used above/below the hero title. */
+.marketing .mkt-gold-rule {
+  background-color: color-mix(in oklab, var(--mkt-brass-500) 60%, transparent);
+}
+
+/* ───────────────────────── Dark mode (marketing) ─────────────────────────
+   Dark mode is opt-in via a `.dark` class on <html> (toggled by ThemeProvider,
+   persisted in localStorage). We remap the `--mkt-*` tokens for the marketing
+   scope only, so the whole public site flips to a warm dark theme without any
+   component changes. The dashboard is untouched (it doesn't use --mkt-*).
+
+   Mapping keeps the "warm luxury" feel: warm charcoal surfaces, cream text,
+   and slightly brighter brass so gold reads well on dark. */
+.dark .marketing {
+  --mkt-sand-50: oklch(16% 0.01 60);    /* page background (reference dark --background) */
+  --mkt-sand-100: oklch(22% 0.012 60);  /* light surfaces / cards / footer */
+  --mkt-sand-200: oklch(32% 0.015 60);  /* borders */
+  --mkt-brass-400: oklch(78% 0.07 80);
+  --mkt-brass-500: oklch(72% 0.09 78);  /* brand gold — brighter on dark */
+  --mkt-brass-600: oklch(80% 0.08 80);  /* hover/accent text — lighter for contrast */
+  --mkt-olive-900: oklch(94% 0.012 85); /* primary text — warm cream */
+  --mkt-card: oklch(20% 0.012 60);
+  --mkt-muted-fg: oklch(68% 0.02 70);
+}
+
+/* A few marketing surfaces use a literal `bg-white` (cards). In dark mode make
+   those match the elevated dark surface instead of staying white. Scoped to
+   the marketing container so the dashboard's white cards are unaffected. */
+.dark .marketing .bg-white {
+  background-color: var(--mkt-card) !important;
+}
+
+/* Smooth the theme transition on the marketing surfaces. */
+.marketing,
+.marketing nav,
+.marketing footer {
+  transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  /* Brand font: Cairo, applied app-wide (dashboard, marketing, auth — the
+     Typography Reference is now one face across the whole site). Falls back
+     to IBM Plex Sans Arabic, then the system stack, while Cairo loads. */
+  font-family: var(--font-cairo), var(--font-plex-arabic), var(--font-plex-arabic-fallback);
+  background-color: var(--viora-bg);
+  /* Direction comes from the <html dir> attribute (set per the user's language
+     preference) — a hardcoded rtl here would override it and pin the logical
+     start/end utilities to the wrong side in English. */
+  color: var(--viora-text);
+}
+
+/* Interactive cursor affordance:
+   Every clickable control shows the hand (pointer) cursor by default, and a
+   "not-allowed" cursor when disabled, so the UI always signals what's clickable
+   without having to add cursor-pointer to each element individually. */
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']),
+a[href],
+label[for],
+select:not(:disabled),
+summary,
+input[type='checkbox']:not(:disabled),
+input[type='radio']:not(:disabled),
+input[type='submit']:not(:disabled),
+input[type='button']:not(:disabled),
+input[type='reset']:not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled,
+[role='button'][aria-disabled='true'],
+select:disabled,
+input:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+}
+
+/* Explicit Tailwind cursor utilities always win over the defaults above, so a
+   deliberate cursor-default / cursor-not-allowed on a control is respected. */
+.cursor-default { cursor: default !important; }
+.cursor-not-allowed { cursor: not-allowed !important; }
+.cursor-pointer { cursor: pointer !important; }
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Animations */
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-slide-in {
+  animation: slideIn 0.3s ease-out;
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.3s ease-out;
+}
+
+/* Badge pulse */
+@keyframes pulse-ring {
+  0% { transform: scale(0.8); opacity: 1; }
+  80%, 100% { transform: scale(2); opacity: 0; }
+}
+
+.pulse-badge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   VIORA LUXURY DESIGN SYSTEM  (mockup: warm beige + gold, minimal luxury)
+   Shared component classes used across the dashboard so every screen shares
+   the same soft cards, gold accents, pill badges and rounded inputs.
+   Palette:  bg #F7F4EF · gold #C49A6C · soft-gold #DBB38A · text #2B2B2B ·
+             muted #6E6E6E · border #F0EBE3
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* Soft rounded white card with a subtle shadow (no hard border). */
+.lux-card {
+  background: var(--viora-card);
+  border-radius: 16px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+  border: 1px solid #F0EBE3;
+}
+.lux-card-hover {
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+.lux-card-hover:hover {
+  box-shadow: 0 6px 22px rgba(196, 154, 108, 0.18);
+  transform: translateY(-1px);
+}
+
+/* Primary gold button. */
+.lux-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: #C49A6C;
+  color: #fff;
+  border-radius: 12px;
+  padding: 0.625rem 1.15rem;
+  font-weight: 600;
+  font-size: var(--text-sm);
+  transition: background 0.18s ease, box-shadow 0.18s ease;
+  box-shadow: 0 2px 8px rgba(196, 154, 108, 0.25);
+}
+.lux-btn:hover { background: #DBB38A; }
+.lux-btn:active { background: #A87F50; }
+
+/* Secondary / gold-outline button. */
+.lux-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: transparent;
+  color: #A87F50;
+  border: 1px solid #DBB38A;
+  border-radius: 12px;
+  padding: 0.6rem 1.1rem;
+  font-weight: 600;
+  font-size: var(--text-sm);
+  transition: background 0.18s ease, color 0.18s ease;
+}
+.lux-btn-outline:hover { background: #F7F4EF; color: #A87F50; }
+
+/* Rounded input / search bar. */
+.lux-input {
+  background: #fff;
+  border: 1px solid #F0EBE3;
+  border-radius: 12px;
+  padding: 0.6rem 0.9rem;
+  font-size: var(--text-sm);
+  color: var(--viora-text);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.lux-input:focus {
+  outline: none;
+  border-color: #C49A6C;
+  box-shadow: 0 0 0 3px rgba(196, 154, 108, 0.15);
+}
+/* Composite fields (PhoneInput) put .lux-input on a wrapper DIV around a
+   naked inner input — the div never matches :focus, so replay the ring on
+   :focus-within. Unlayered on purpose: a Tailwind focus-within: utility
+   sits in @layer utilities and would lose to .lux-input's own border. */
+.lux-input:focus-within {
+  border-color: #C49A6C;
+  box-shadow: 0 0 0 3px rgba(196, 154, 108, 0.15);
+}
+
+/* Circular avatar with a thin gold ring. */
+.lux-avatar {
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #C49A6C;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3px #DBB38A;
+  overflow: hidden;
+}
+
+/* Soft gold "chip" surface for icons inside cards (replaces loud color squares). */
+.lux-icon-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #F3EADF;
+  color: #A87F50;
+  border-radius: 12px;
+}
+
+/* Pill status badges. */
+.lux-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 9999px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.lux-badge-gold   { background: #F3EADF; color: #A87F50; }
+.lux-badge-green  { background: #E7F3EC; color: #2E7D52; }
+.lux-badge-blue   { background: #E8EEF6; color: #3A6BA5; }
+.lux-badge-gray   { background: #F0EEEA; color: #6E6E6E; }
+.lux-badge-red    { background: #F8E9E7; color: #B5453B; }
+
+/* Segmented / tab filter row (active tab = gold). */
+.lux-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: #F0EBE3;
+  border-radius: 12px;
+  padding: 0.25rem;
+}
+.lux-tab {
+  padding: 0.45rem 1rem;
+  border-radius: 9px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: #6E6E6E;
+  transition: all 0.15s ease;
+}
+.lux-tab:hover { color: #2B2B2B; }
+.lux-tab-active {
+  background: #C49A6C;
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(196, 154, 108, 0.3);
+}
+
+/* Floating add button (gold, bottom-corner). */
+.lux-fab {
+  position: fixed;
+  bottom: 1.5rem;
+  inset-inline-end: 1.5rem;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 9999px;
+  background: #C49A6C;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(196, 154, 108, 0.4);
+  transition: background 0.18s ease, transform 0.18s ease;
+  z-index: 40;
+}
+.lux-fab:hover { background: #DBB38A; transform: scale(1.05); }
+
+/* ══════════════════════════════════════════════════════════════════════
+   DARK MODE — DASHBOARD (.dark .viora-app)
+   GENERATED from the utility census (scripts kept in the session notes).
+   The dashboard is built from literal Tailwind utilities, so we remap every
+   color utility actually used inside the app shell instead of editing ~60
+   pages. Warm charcoal palette, gold accent unchanged:
+     page #14120E · card #1D1A15 · raised #262219 · border #34302A · text #F2EDE4 · muted #A79E90
+   ══════════════════════════════════════════════════════════════════════ */
+
+.dark {
+  --viora-bg: #14120E;
+  --viora-card: #1D1A15;
+  --viora-border: #34302A;
+  --viora-text: #F2EDE4;
+  --viora-text-muted: #A79E90;
+  --viora-primary-dark: #D8B38A;
+  color-scheme: dark;
+}
+
+.dark body { background-color: var(--viora-bg); color: var(--viora-text); }
+.dark .viora-app { background-color: var(--viora-bg); color: var(--viora-text); }
+
+.dark .viora-app .bg-white,
+.dark .viora-app .hover\:bg-white:hover { background-color: #1D1A15; }
+.dark .viora-app [class*="bg-[#FCFAF6]"],
+.dark .viora-app [class*="bg-[#FBF8F3]"],
+.dark .viora-app [class*="bg-[#FBF6EF]"] { background-color: #1D1A15; }
+.dark .viora-app [class*="bg-[#F7F4EF]"] { background-color: #14120E; }
+.dark .viora-app .bg-gray-50,
+.dark .viora-app .hover\:bg-gray-50:hover,
+.dark .viora-app .bg-gray-50\/50,
+.dark .viora-app .hover\:bg-gray-50\/50:hover,
+.dark .viora-app .bg-gray-50\/60,
+.dark .viora-app .hover\:bg-gray-50\/60:hover,
+.dark .viora-app .bg-slate-50,
+.dark .viora-app .hover\:bg-slate-50:hover { background-color: #262219; }
+.dark .viora-app [class*="bg-[#FAF7F2]"],
+.dark .viora-app [class*="bg-[#F5F0E8]"],
+.dark .viora-app [class*="bg-[#F5EEE4]"] { background-color: #262219; }
+.dark .viora-app .bg-gray-100,
+.dark .viora-app .hover\:bg-gray-100:hover { background-color: #2E2A22; }
+.dark .viora-app [class*="bg-[#F0EBE3]"] { background-color: #2E2A22; }
+.dark .viora-app .bg-gray-200,
+.dark .viora-app .hover\:bg-gray-200:hover { background-color: #37322A; }
+.dark .viora-app .bg-gray-300,
+.dark .viora-app .hover\:bg-gray-300:hover { background-color: #403A30; }
+.dark .viora-app .bg-gray-400,
+.dark .viora-app .hover\:bg-gray-400:hover { background-color: #57503F; }
+.dark .viora-app [class*="bg-[#F3EADF]"],
+.dark .viora-app [class*="bg-[#EFE7DB]"],
+.dark .viora-app [class*="bg-[#EFE4D5]"] { background-color: #33291C; }
+.dark .viora-app [class*="bg-[#E7F3EC]"] { background-color: #1B2B22; }
+.dark .viora-app [class*="bg-[#F8E9E7]"] { background-color: #331E1D; }
+.dark .viora-app .bg-emerald-50,
+.dark .viora-app .hover\:bg-emerald-50:hover,
+.dark .viora-app .bg-emerald-50\/50,
+.dark .viora-app .hover\:bg-emerald-50\/50:hover,
+.dark .viora-app .bg-emerald-100,
+.dark .viora-app .hover\:bg-emerald-100:hover,
+.dark .viora-app .bg-green-50,
+.dark .viora-app .hover\:bg-green-50:hover,
+.dark .viora-app .bg-green-100,
+.dark .viora-app .hover\:bg-green-100:hover { background-color: #1B2B22; }
+.dark .viora-app .bg-amber-50,
+.dark .viora-app .hover\:bg-amber-50:hover,
+.dark .viora-app .bg-amber-100,
+.dark .viora-app .hover\:bg-amber-100:hover,
+.dark .viora-app .bg-yellow-100,
+.dark .viora-app .hover\:bg-yellow-100:hover { background-color: #2F2717; }
+.dark .viora-app .bg-red-50,
+.dark .viora-app .hover\:bg-red-50:hover,
+.dark .viora-app .bg-red-100,
+.dark .viora-app .hover\:bg-red-100:hover { background-color: #331E1D; }
+.dark .viora-app .bg-blue-50,
+.dark .viora-app .hover\:bg-blue-50:hover,
+.dark .viora-app .bg-blue-50\/30,
+.dark .viora-app .hover\:bg-blue-50\/30:hover,
+.dark .viora-app .bg-blue-100,
+.dark .viora-app .hover\:bg-blue-100:hover { background-color: #1B2430; }
+.dark .viora-app .bg-purple-50,
+.dark .viora-app .hover\:bg-purple-50:hover,
+.dark .viora-app .bg-purple-100,
+.dark .viora-app .hover\:bg-purple-100:hover { background-color: #271F33; }
+.dark .viora-app .bg-teal-100,
+.dark .viora-app .hover\:bg-teal-100:hover { background-color: #162B2B; }
+.dark .viora-app .bg-cyan-100,
+.dark .viora-app .hover\:bg-cyan-100:hover { background-color: #16272E; }
+.dark .viora-app .bg-violet-50,
+.dark .viora-app .hover\:bg-violet-50:hover,
+.dark .viora-app .bg-violet-100,
+.dark .viora-app .hover\:bg-violet-100:hover { background-color: #271F33; }
+.dark .viora-app .bg-fuchsia-50,
+.dark .viora-app .hover\:bg-fuchsia-50:hover,
+.dark .viora-app .bg-fuchsia-100,
+.dark .viora-app .hover\:bg-fuchsia-100:hover { background-color: #321E24; }
+.dark .viora-app .bg-slate-100,
+.dark .viora-app .hover\:bg-slate-100:hover { background-color: #262219; }
+.dark .viora-app .bg-orange-50,
+.dark .viora-app .hover\:bg-orange-50:hover,
+.dark .viora-app .bg-orange-100,
+.dark .viora-app .hover\:bg-orange-100:hover { background-color: #33241A; }
+.dark .viora-app .bg-rose-50,
+.dark .viora-app .hover\:bg-rose-50:hover,
+.dark .viora-app .bg-rose-100,
+.dark .viora-app .hover\:bg-rose-100:hover { background-color: #321E24; }
+.dark .viora-app .bg-indigo-50,
+.dark .viora-app .hover\:bg-indigo-50:hover,
+.dark .viora-app .bg-indigo-100,
+.dark .viora-app .hover\:bg-indigo-100:hover { background-color: #1F2138; }
+.dark .viora-app .bg-sky-100,
+.dark .viora-app .hover\:bg-sky-100:hover { background-color: #16242E; }
+.dark .viora-app .text-gray-900,
+.dark .viora-app .hover\:text-gray-900:hover,
+.dark .viora-app .text-gray-800,
+.dark .viora-app .hover\:text-gray-800:hover { color: #F2EDE4; }
+.dark .viora-app [class*="text-[#2B2B2B]"] { color: #F2EDE4; }
+.dark .viora-app .text-gray-700,
+.dark .viora-app .hover\:text-gray-700:hover { color: #DBD3C6; }
+.dark .viora-app [class*="text-[#4A4A4A]"] { color: #DBD3C6; }
+.dark .viora-app .text-gray-600,
+.dark .viora-app .hover\:text-gray-600:hover,
+.dark .viora-app .text-gray-500,
+.dark .viora-app .hover\:text-gray-500:hover { color: #A79E90; }
+.dark .viora-app [class*="text-[#6E6E6E]"],
+.dark .viora-app [class*="text-[#9A9A9A]"] { color: #A79E90; }
+.dark .viora-app .text-gray-400,
+.dark .viora-app .hover\:text-gray-400:hover,
+.dark .viora-app .text-gray-300,
+.dark .viora-app .hover\:text-gray-300:hover { color: #8A8175; }
+.dark .viora-app [class*="text-[#A87F50]"],
+.dark .viora-app [class*="text-[#6E4B27]"],
+.dark .viora-app [class*="text-[#8a7248]"] { color: #D8B98E; }
+.dark .viora-app [class*="text-[#B45309]"] { color: #E3BE73; }
+.dark .viora-app [class*="text-[#C0392B]"] { color: #E39A93; }
+.dark .viora-app .text-emerald-500,
+.dark .viora-app .hover\:text-emerald-500:hover,
+.dark .viora-app .text-emerald-600,
+.dark .viora-app .hover\:text-emerald-600:hover,
+.dark .viora-app .text-emerald-700,
+.dark .viora-app .hover\:text-emerald-700:hover,
+.dark .viora-app .text-emerald-800,
+.dark .viora-app .hover\:text-emerald-800:hover { color: #7FD3A6; }
+.dark .viora-app .text-green-500,
+.dark .viora-app .hover\:text-green-500:hover,
+.dark .viora-app .text-green-600,
+.dark .viora-app .hover\:text-green-600:hover,
+.dark .viora-app .text-green-700,
+.dark .viora-app .hover\:text-green-700:hover,
+.dark .viora-app .text-green-800,
+.dark .viora-app .hover\:text-green-800:hover { color: #7FD3A6; }
+.dark .viora-app .text-amber-500,
+.dark .viora-app .hover\:text-amber-500:hover,
+.dark .viora-app .text-amber-600,
+.dark .viora-app .hover\:text-amber-600:hover,
+.dark .viora-app .text-amber-700,
+.dark .viora-app .hover\:text-amber-700:hover,
+.dark .viora-app .text-amber-800,
+.dark .viora-app .hover\:text-amber-800:hover { color: #E3BE73; }
+.dark .viora-app .text-yellow-500,
+.dark .viora-app .hover\:text-yellow-500:hover,
+.dark .viora-app .text-yellow-600,
+.dark .viora-app .hover\:text-yellow-600:hover,
+.dark .viora-app .text-yellow-700,
+.dark .viora-app .hover\:text-yellow-700:hover,
+.dark .viora-app .text-yellow-800,
+.dark .viora-app .hover\:text-yellow-800:hover { color: #DCC77E; }
+.dark .viora-app .text-red-500,
+.dark .viora-app .hover\:text-red-500:hover,
+.dark .viora-app .text-red-600,
+.dark .viora-app .hover\:text-red-600:hover,
+.dark .viora-app .text-red-700,
+.dark .viora-app .hover\:text-red-700:hover,
+.dark .viora-app .text-red-800,
+.dark .viora-app .hover\:text-red-800:hover { color: #E39A93; }
+.dark .viora-app .text-blue-500,
+.dark .viora-app .hover\:text-blue-500:hover,
+.dark .viora-app .text-blue-600,
+.dark .viora-app .hover\:text-blue-600:hover,
+.dark .viora-app .text-blue-700,
+.dark .viora-app .hover\:text-blue-700:hover,
+.dark .viora-app .text-blue-800,
+.dark .viora-app .hover\:text-blue-800:hover { color: #8FB7E8; }
+.dark .viora-app .text-purple-500,
+.dark .viora-app .hover\:text-purple-500:hover,
+.dark .viora-app .text-purple-600,
+.dark .viora-app .hover\:text-purple-600:hover,
+.dark .viora-app .text-purple-700,
+.dark .viora-app .hover\:text-purple-700:hover,
+.dark .viora-app .text-purple-800,
+.dark .viora-app .hover\:text-purple-800:hover { color: #BFA6E8; }
+.dark .viora-app .text-violet-700,
+.dark .viora-app .hover\:text-violet-700:hover,
+.dark .viora-app .text-violet-800,
+.dark .viora-app .hover\:text-violet-800:hover { color: #BFA6E8; }
+.dark .viora-app .text-fuchsia-700,
+.dark .viora-app .hover\:text-fuchsia-700:hover,
+.dark .viora-app .text-fuchsia-800,
+.dark .viora-app .hover\:text-fuchsia-800:hover { color: #E59BAC; }
+.dark .viora-app .text-slate-700,
+.dark .viora-app .hover\:text-slate-700:hover,
+.dark .viora-app .text-slate-800,
+.dark .viora-app .hover\:text-slate-800:hover { color: #DBD3C6; }
+.dark .viora-app .text-teal-500,
+.dark .viora-app .hover\:text-teal-500:hover,
+.dark .viora-app .text-teal-600,
+.dark .viora-app .hover\:text-teal-600:hover,
+.dark .viora-app .text-teal-700,
+.dark .viora-app .hover\:text-teal-700:hover,
+.dark .viora-app .text-teal-800,
+.dark .viora-app .hover\:text-teal-800:hover { color: #7FCBC4; }
+.dark .viora-app .text-cyan-500,
+.dark .viora-app .hover\:text-cyan-500:hover,
+.dark .viora-app .text-cyan-600,
+.dark .viora-app .hover\:text-cyan-600:hover,
+.dark .viora-app .text-cyan-700,
+.dark .viora-app .hover\:text-cyan-700:hover,
+.dark .viora-app .text-cyan-800,
+.dark .viora-app .hover\:text-cyan-800:hover { color: #83C3D6; }
+.dark .viora-app .text-orange-500,
+.dark .viora-app .hover\:text-orange-500:hover,
+.dark .viora-app .text-orange-600,
+.dark .viora-app .hover\:text-orange-600:hover,
+.dark .viora-app .text-orange-700,
+.dark .viora-app .hover\:text-orange-700:hover,
+.dark .viora-app .text-orange-800,
+.dark .viora-app .hover\:text-orange-800:hover { color: #E5AC7C; }
+.dark .viora-app .text-rose-500,
+.dark .viora-app .hover\:text-rose-500:hover,
+.dark .viora-app .text-rose-600,
+.dark .viora-app .hover\:text-rose-600:hover,
+.dark .viora-app .text-rose-700,
+.dark .viora-app .hover\:text-rose-700:hover,
+.dark .viora-app .text-rose-800,
+.dark .viora-app .hover\:text-rose-800:hover { color: #E59BAC; }
+.dark .viora-app .text-indigo-500,
+.dark .viora-app .hover\:text-indigo-500:hover,
+.dark .viora-app .text-indigo-600,
+.dark .viora-app .hover\:text-indigo-600:hover,
+.dark .viora-app .text-indigo-700,
+.dark .viora-app .hover\:text-indigo-700:hover,
+.dark .viora-app .text-indigo-800,
+.dark .viora-app .hover\:text-indigo-800:hover { color: #A3AAE8; }
+.dark .viora-app .text-sky-500,
+.dark .viora-app .hover\:text-sky-500:hover,
+.dark .viora-app .text-sky-600,
+.dark .viora-app .hover\:text-sky-600:hover,
+.dark .viora-app .text-sky-700,
+.dark .viora-app .hover\:text-sky-700:hover,
+.dark .viora-app .text-sky-800,
+.dark .viora-app .hover\:text-sky-800:hover { color: #85BEE0; }
+.dark .viora-app .border-gray-50,
+.dark .viora-app .hover\:border-gray-50:hover,
+.dark .viora-app .border-gray-100,
+.dark .viora-app .hover\:border-gray-100:hover,
+.dark .viora-app .border-gray-200,
+.dark .viora-app .hover\:border-gray-200:hover,
+.dark .viora-app .border-gray-300,
+.dark .viora-app .hover\:border-gray-300:hover { border-color: #34302A; }
+.dark .viora-app [class*="border-[#E5D5C0]"],
+.dark .viora-app [class*="border-[#E7DFD3]"],
+.dark .viora-app [class*="border-[#EAE3D8]"],
+.dark .viora-app [class*="border-[#F0EBE3]"],
+.dark .viora-app [class*="border-[#F5F0E8]"],
+.dark .viora-app [class*="border-[#F5F1EA]"] { border-color: #34302A; }
+.dark .viora-app .border-emerald-100,
+.dark .viora-app .hover\:border-emerald-100:hover,
+.dark .viora-app .border-emerald-200,
+.dark .viora-app .hover\:border-emerald-200:hover { border-color: #2E4A3B; }
+.dark .viora-app .border-amber-200,
+.dark .viora-app .hover\:border-amber-200:hover,
+.dark .viora-app .border-amber-300,
+.dark .viora-app .hover\:border-amber-300:hover { border-color: #52432A; }
+.dark .viora-app .border-red-100,
+.dark .viora-app .hover\:border-red-100:hover,
+.dark .viora-app .border-red-200,
+.dark .viora-app .hover\:border-red-200:hover { border-color: #5A3733; }
+.dark .viora-app .border-blue-100,
+.dark .viora-app .hover\:border-blue-100:hover { border-color: #2B3A52; }
+.dark .viora-app .border-indigo-100,
+.dark .viora-app .hover\:border-indigo-100:hover { border-color: #343864; }
+.dark .viora-app .divide-gray-50 > * + *,
+.dark .viora-app .divide-gray-100 > * + *,
+.dark .viora-app .divide-gray-200 > * + *,
+.dark .viora-app [class*="divide-[#F0EBE3]"] > * + *,
+.dark .viora-app [class*="divide-[#F5F1EA]"] > * + * { border-color: #34302A; }
+.dark .viora-app .ring-white,
+.dark .viora-app .hover\:ring-white:hover { --tw-ring-color: #1D1A15; }
+
+/* ── form controls ── */
+.dark .viora-app input,
+.dark .viora-app select,
+.dark .viora-app textarea {
+  background-color: #262219;
+  border-color: #34302A;
+  color: #F2EDE4;
+}
+.dark .viora-app input::placeholder,
+.dark .viora-app textarea::placeholder { color: #8A8175; }
+.dark .viora-app option { background-color: #262219; color: #F2EDE4; }
+
+/* ── charts (recharts renders SVG with its own fills) ── */
+.dark .viora-app .recharts-text,
+.dark .viora-app .recharts-legend-item-text { fill: #A79E90; color: #A79E90; }
+.dark .viora-app .recharts-cartesian-grid line { stroke: #2E2A22; }
+.dark .viora-app .recharts-cartesian-axis-line,
+.dark .viora-app .recharts-cartesian-axis-tick-line { stroke: #34302A; }
+.dark .viora-app .recharts-default-tooltip {
+  background-color: #262219 !important;
+  border-color: #34302A !important;
+}
+.dark .viora-app .recharts-tooltip-label,
+.dark .viora-app .recharts-tooltip-item { color: #F2EDE4 !important; }
+
+/* ── shared lux-* component classes ── */
+.dark .lux-card {
+  background: var(--viora-card);
+  border-color: var(--viora-border);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+}
+.dark .lux-card-hover:hover { box-shadow: 0 6px 22px rgba(196, 154, 108, 0.22); }
+.dark .lux-input { background: #262219; border-color: var(--viora-border); color: #F2EDE4; }
+.dark .lux-btn-outline { color: #DBB38A; border-color: #6B5636; }
+.dark .lux-btn-outline:hover { background: #2E2A22; color: #E7C79E; }
+.dark .lux-icon-chip { background: #33291C; color: #DBB38A; }
+.dark .lux-tabs { background: #262219; }
+.dark .lux-tab { color: #A79E90; }
+.dark .lux-tab:hover { color: #F2EDE4; }
+/* The active tab keeps white-on-gold — it must outrank the muted rule above. */
+.dark .lux-tab-active,
+.dark .lux-tab-active:hover { background: #C49A6C; color: #fff; }
+.dark .lux-avatar { box-shadow: 0 0 0 2px var(--viora-card), 0 0 0 3px #A87F50; }
+.dark .lux-badge-gold  { background: #33291C; color: #E0BC8E; }
+.dark .lux-badge-green { background: #1B2B22; color: #7FD3A6; }
+.dark .lux-badge-blue  { background: #1B2430; color: #8FB7E8; }
+.dark .lux-badge-gray  { background: #2B2822; color: #B6ADA0; }
+.dark .lux-badge-red   { background: #331E1D; color: #E39A93; }
+
+/* ── scrollbar ── */
+.dark ::-webkit-scrollbar-track { background: #1D1A15; }
+.dark ::-webkit-scrollbar-thumb { background: #3D382F; }
+.dark ::-webkit-scrollbar-thumb:hover { background: #4E483D; }
+
+/* Theme/language changes fade instead of jumping. */
+.viora-app,
+.viora-app .lux-card,
+.viora-app header,
+.viora-app aside {
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
