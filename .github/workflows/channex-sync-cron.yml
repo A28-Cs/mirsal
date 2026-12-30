@@ -13,9 +13,8 @@ name: Channex sync worker cron
 # under load), so this is a "few minutes" cadence, not the ~10s the sync
 # engine was originally designed for — availability/rate changes reach
 # Channex within minutes instead of instantly.
+# This copied repository has no live deployment or CRON_SECRET. Run manually only.
 on:
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch: {}
 
 jobs:
