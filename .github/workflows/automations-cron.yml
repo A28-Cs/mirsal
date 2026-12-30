@@ -6,9 +6,8 @@ name: Automations cron
 # each booking's fire window (see src/app/api/automations/cron/route.ts).
 # This workflow is the free substitute for Vercel Cron: same endpoint, same
 # CRON_SECRET, just triggered from GitHub's scheduler instead.
+# This copied repository has no live deployment or CRON_SECRET. Run manually only.
 on:
-  schedule:
-    - cron: '*/15 * * * *'
   workflow_dispatch: {}
 
 jobs:
